@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1060,16 +1061,20 @@ var (
 func init() {
 	funcMap = template.FuncMap{
 		"title": strings.Title,
+		// Changelog: 20261217-1545 urlhash opens the file under the embed root "assets/", so the URL gets its ?t= cache-busting suffix
+		// Changelog: 20261217-1550 ?t= is a content hash: embedded files have a zero mtime, so the mtime never changed between builds
 		"urlhash": func(path string) string {
-			httpFile, err := Assets.Open(path)
+			httpFile, err := Assets.Open("assets/" + path)
 			if err != nil {
 				return path + "#no-such-file"
 			}
-			info, err := httpFile.Stat()
+			defer httpFile.Close()
+			data, err := io.ReadAll(httpFile)
 			if err != nil {
-				return path + "#stat-error"
+				return path + "#read-error"
 			}
-			return fmt.Sprintf("%s?t=%d", path, info.ModTime().Unix())
+			sum := sha256.Sum256(data)
+			return fmt.Sprintf("%s?t=%x", path, sum[:6])
 		},
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -811,5 +812,13 @@ func TestUploadForbiddenCleansUp(t *testing.T) {
 	}
 	if leftovers := listUploadTempFiles(t, root); len(leftovers) != 0 {
 		t.Fatalf("forbidden upload left temporary files behind: %v", leftovers)
+	}
+}
+
+// Changelog: 20261217-1545 regression test: urlhash must resolve embedded assets relative to assets/, not return #no-such-file
+func TestURLHashFindsEmbeddedAsset(t *testing.T) {
+	got := funcMap["urlhash"].(func(string) string)("js/index.js")
+	if !regexp.MustCompile(`^js/index\.js\?t=[0-9a-f]{12}$`).MatchString(got) {
+		t.Fatalf("urlhash(js/index.js) = %q, want js/index.js?t=<12 hex digits of content hash>", got)
 	}
 }
