@@ -155,7 +155,9 @@ root -
        `-- hello.txt
 ```
 
-User can specify config file name with `--conf`, see [example config.yml](testdata/config.yml).
+User can specify config file name with `--conf`, see [example config.yml](testdata/config.yml). No config file is loaded by default: service-level settings (`root`, `mounts`, `title`, `auth`, ...) only apply when passed with `--conf` or on the command line.
+
+`.ghs.yml` only accepts `upload`, `delete`, `users` and `accessTables`. Service-level keys such as `title`, `theme`, `mounts` or `auth` are ignored there.
 
 To specify which files is hidden and which file is visible, add the following lines to `.ghs.yml`
 
@@ -244,6 +246,19 @@ Usage example:
 # for gohttpserver
 $ gohttpserver --prefix /foo --addr :8200 --xheaders
 ```
+
+### Mounts
+
+Serve extra directories under their own URL paths with `mounts` in the config file (`--conf`). The root listing shows each mount as a virtual directory, and each mount inherits the root's auth, upload, delete, theme and title settings.
+
+```yaml
+root: /srv/files
+mounts:
+  /docs: /data/docs
+  /media: /mnt/media
+```
+
+Mount paths must be single segments, and `/-` is reserved. A leading `~` in `root` and in mount directories is expanded to your home directory (`~/temp` works when quoted, since Go does not expand `~` itself). A mount whose directory is missing or unavailable does not stop the server: its entry in the root listing shows a `broken` label, and requests to it return 503 until the directory is back. Mounts are not searched by the root's search index and do not take `.ghs.yml` settings from the root.
 
 **Nginx settigns**
 

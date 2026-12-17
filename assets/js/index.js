@@ -84,6 +84,37 @@ function showErrorMessage(jqXHR) {
   console.error(errMsg)
 }
 
+// Changelog: 20261217-1320 README preview renders HTML again; sanitizePreviewHTML strips active content from the Showdown output
+// Showdown runs with noHTML, so raw HTML in the markdown is already escaped. Markdown links and images can still
+// carry javascript: URLs or event attributes, so the output is cleaned before v-html inserts it.
+var PREVIEW_BLOCKED_TAGS = ['script', 'style', 'iframe', 'frame', 'frameset', 'object', 'embed', 'link', 'meta', 'base',
+  'form', 'input', 'button', 'textarea', 'select', 'option', 'svg', 'math', 'template', 'noscript'];
+var PREVIEW_URL_ATTRS = ['href', 'src', 'xlink:href', 'action', 'formaction', 'poster', 'srcset'];
+
+function sanitizePreviewHTML(html) {
+  // DOMParser builds an inert document: scripts do not run and resources are not fetched while cleaning.
+  var doc = new DOMParser().parseFromString('<body>' + html + '</body>', 'text/html');
+  var body = doc.body;
+  Array.prototype.slice.call(body.querySelectorAll('*')).forEach(function (el) {
+    if (PREVIEW_BLOCKED_TAGS.indexOf(el.tagName.toLowerCase()) >= 0) {
+      el.parentNode.removeChild(el);
+      return;
+    }
+    Array.prototype.slice.call(el.attributes).forEach(function (attr) {
+      var name = attr.name.toLowerCase();
+      // Browsers ignore control characters and spaces inside a scheme, so strip them before checking.
+      var value = attr.value.replace(/[\u0000- \u007f-\u009f]/g, '').toLowerCase();
+      var unsafeUrl = PREVIEW_URL_ATTRS.indexOf(name) >= 0 &&
+        (value.indexOf('javascript:') === 0 || value.indexOf('vbscript:') === 0 ||
+          (value.indexOf('data:') === 0 && !(el.tagName.toLowerCase() === 'img' && value.indexOf('data:image/') === 0)));
+      if (name.indexOf('on') === 0 || name === 'style' || name === 'srcdoc' || unsafeUrl) {
+        el.removeAttribute(attr.name);
+      }
+    });
+  });
+  return body.innerHTML;
+}
+
 var vm = new Vue({
   el: "#app",
   data: {
@@ -156,7 +187,7 @@ var vm = new Vue({
             });
 
             var html = converter.makeHtml(res);
-            that.preview.contentHTML = html;
+            that.preview.contentHTML = sanitizePreviewHTML(html);
           },
           error: function (err) {
             console.log(err)
@@ -417,6 +448,11 @@ var vm = new Vue({
       return "fa-file-text-o"
     },
     clickFileOrDir: function (f, e) {
+      // Changelog: 20261217-1310 offline mounts cannot be opened
+      if (f.broken) {
+        e.preventDefault()
+        return
+      }
       var reqPath = this.getEncodePath(f.name)
       // TODO: fix here tomorrow
       if (f.type == "file") {

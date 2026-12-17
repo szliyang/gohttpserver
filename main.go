@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"strconv"
@@ -27,22 +28,24 @@ import (
 )
 
 type Configure struct {
-	Conf            *os.File `yaml:"-"`
-	Addr            string   `yaml:"addr"`
-	Port            int      `yaml:"port"`
-	Root            string   `yaml:"root"`
-	Prefix          string   `yaml:"prefix"`
-	HTTPAuth        string   `yaml:"httpauth"`
-	Cert            string   `yaml:"cert"`
-	Key             string   `yaml:"key"`
-	Theme           string   `yaml:"theme"`
-	XHeaders        bool     `yaml:"xheaders"`
-	Upload          bool     `yaml:"upload"`
-	Delete          bool     `yaml:"delete"`
-	PlistProxy      string   `yaml:"plistproxy"`
-	Title           string   `yaml:"title"`
-	Debug           bool     `yaml:"debug"`
-	GoogleTrackerID string   `yaml:"google-tracker-id"`
+	Conf   *os.File `yaml:"-"`
+	Addr   string   `yaml:"addr"`
+	Port   int      `yaml:"port"`
+	Root   string   `yaml:"root"`
+	Prefix string   `yaml:"prefix"`
+	// Changelog: 20261217-1300 add mounts config (URL path -> directory), see mounts.go
+	Mounts          map[string]string `yaml:"mounts"`
+	HTTPAuth        string            `yaml:"httpauth"`
+	Cert            string            `yaml:"cert"`
+	Key             string            `yaml:"key"`
+	Theme           string            `yaml:"theme"`
+	XHeaders        bool              `yaml:"xheaders"`
+	Upload          bool              `yaml:"upload"`
+	Delete          bool              `yaml:"delete"`
+	PlistProxy      string            `yaml:"plistproxy"`
+	Title           string            `yaml:"title"`
+	Debug           bool              `yaml:"debug"`
+	GoogleTrackerID string            `yaml:"google-tracker-id"`
 	Auth            struct {
 		Type   string   `yaml:"type"` // openid|http|github
 		OpenID string   `yaml:"openid"`
@@ -181,6 +184,18 @@ func parseFlags() error {
 	return nil
 }
 
+// Changelog: 20261217-1330 expandHome replaces a leading "~" or "~/" with the user's home directory
+func expandHome(path string) string {
+	if path != "~" && !strings.HasPrefix(path, "~/") {
+		return path
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return path
+	}
+	return filepath.Join(home, path[1:])
+}
+
 func fixPrefix(prefix string) string {
 	prefix = regexp.MustCompile(`/*$`).ReplaceAllString(prefix, "")
 	if !strings.HasPrefix(prefix, "/") {
@@ -243,6 +258,8 @@ func main() {
 		log.Printf("url prefix: %s", gcfg.Prefix)
 	}
 
+	// Changelog: 20261217-1330 expand a leading ~ in root (Go does not do it; the shell only does when unquoted)
+	gcfg.Root = expandHome(gcfg.Root)
 	ss := NewHTTPStaticServer(gcfg.Root, gcfg.NoIndex)
 	ss.Prefix = gcfg.Prefix
 	ss.Theme = gcfg.Theme
@@ -265,14 +282,26 @@ func main() {
 		log.Printf("plistproxy: %s", strconv.Quote(ss.PlistProxy))
 	}
 
-	var hdlr http.Handler = ss
+	// Changelog: 20261217-1300 middleware is a function so mounts get the same logging, auth, CORS and proxy headers
+	wrapMiddleware := func(h http.Handler) http.Handler {
+		h = accesslog.NewLoggingHandler(h, logger)
 
-	hdlr = accesslog.NewLoggingHandler(hdlr, logger)
+		// HTTP Basic Authentication
+		if gcfg.Auth.Type == "http" {
+			h = multiBasicAuth(gcfg.Auth.HTTP)(h)
+		}
 
-	// HTTP Basic Authentication
+		// CORS
+		h = cors(h)
+
+		if gcfg.XHeaders {
+			h = handlers.ProxyHeaders(h)
+		}
+		return h
+	}
+
+	// Handlers that must be registered once, not per server
 	switch gcfg.Auth.Type {
-	case "http":
-		hdlr = multiBasicAuth(gcfg.Auth.HTTP)(hdlr)
 	case "openid":
 		handleOpenID(gcfg.Auth.OpenID, false) // FIXME(ssx): set secure default to false
 		// case "github":
@@ -281,11 +310,11 @@ func main() {
 		handleOauth2()
 	}
 
-	// CORS
-	hdlr = cors(hdlr)
+	hdlr := wrapMiddleware(ss)
 
-	if gcfg.XHeaders {
-		hdlr = handlers.ProxyHeaders(hdlr)
+	mounts, mountErr := buildMounts(ss, gcfg.Mounts, gcfg.NoIndex, wrapMiddleware)
+	if mountErr != nil {
+		log.Fatal(mountErr)
 	}
 
 	mainRouter := mux.NewRouter()
@@ -307,6 +336,11 @@ func main() {
 		w.Header().Set("Content-Length", fmt.Sprintf("%d", len(data)))
 		w.Write(data)
 	})
+	// Changelog: 20261217-1300 register mounts before the root catch-all so they take precedence
+	for _, m := range mounts {
+		router.Handle(m.Path, m.Handler)
+		router.PathPrefix(m.Path + "/").Handler(m.Handler)
+	}
 	router.PathPrefix("/").Handler(hdlr)
 
 	if gcfg.Addr == "" {

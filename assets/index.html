@@ -162,7 +162,7 @@
           </tr>
         </thead>
         <tbody>
-          <tr v-for="f in pagedFiles">
+          <tr v-for="f in pagedFiles" v-bind:class="{'broken-mount': f.broken}">
             <td>
               <a v-on:click='clickFileOrDir(f, $event)' href="{{getEncodePath(f.name)}}">
                 <!-- ?raw=false -->
@@ -171,15 +171,17 @@
                 <video v-if="isVideo(f)" class="file-thumb" v-bind:src="genThumbURL(f)" preload="metadata" muted playsinline aria-hidden="true"></video>
                 <i v-if="!isImage(f) && !isVideo(f)" style="padding-right: 0.5em" class="fa" v-bind:class='genFileClass(f)'></i> {{f.name}}
               </a>
+              <!-- Changelog: 20261217-1310 offline mount directories show a broken label -->
+              <span v-if="f.broken" class="label label-danger" title="Mount directory is offline">broken</span>
               <!-- for search -->
               <button v-show="f.type == 'file' && f.name.indexOf('/') >= 0" class="btn btn-default btn-xs" @click="changeParentDirectory(f.path)">
                 <i class="fa fa-folder-open-o"></i>
               </button>
             </td>
-            <td><span v-if="f.type == 'dir'">~</span> {{f.size | formatBytes}}</td>
+            <td><span v-if="f.broken">-</span><template v-else><span v-if="f.type == 'dir'">~</span> {{f.size | formatBytes}}</template></td>
             <td class="hidden-xs">{{formatTime(f.mtime)}}</td>
             <td style="text-align: left">
-              <template v-if="f.type == 'dir'">
+              <template v-if="f.type == 'dir' && !f.broken">
                 <a class="btn btn-default btn-xs" href="{{getEncodePath(f.name)}}/?op=archive">
                   <span class="hidden-xs">Archive</span> Zip
                   <span class="glyphicon glyphicon-download-alt"></span>
@@ -251,8 +253,8 @@
           </h3>
         </div>
         <div class="panel-body">
-          <!-- Escape README preview content to prevent stored XSS from uploaded markdown. -->
-          <article class="markdown-body">{{ preview.contentHTML }}
+          <!-- Changelog: 20261217-1320 render sanitized README HTML (sanitizePreviewHTML in index.js); escaping showed the source. -->
+          <article class="markdown-body" v-html="preview.contentHTML">
           </article>
         </div>
       </div>
