@@ -113,6 +113,42 @@ func (v lastWinsInt) Set(s string) error {
 func (v lastWinsInt) String() string     { return strconv.Itoa(*v.p) }
 func (v lastWinsInt) IsCumulative() bool { return true }
 
+// Changelog: 20261217-1527 --port records that it was given, so it can replace the port in an addr from the config
+var portFlagSet bool
+
+type explicitPortInt struct {
+	lastWinsInt
+	set *bool
+}
+
+func (v explicitPortInt) Set(s string) error {
+	if err := v.lastWinsInt.Set(s); err != nil {
+		return err
+	}
+	*v.set = true
+	return nil
+}
+
+// Changelog: 20261217-1527 resolveListenAddr: an empty addr listens on the port; an explicit --port replaces the port in addr and keeps its host
+// Changelog: 20261217-1540 a bare host such as "127.0.0.1" or "::1" gets the port appended instead of becoming ":127.0.0.1"
+func resolveListenAddr(addr string, port int, portSet bool) string {
+	if addr == "" {
+		return fmt.Sprintf(":%d", port)
+	}
+	var host, p string
+	if h, hp, err := net.SplitHostPort(addr); err == nil {
+		host, p = h, hp // host:port, e.g. "127.0.0.1:8000", ":8000", "[::1]:8000"
+	} else if _, numErr := strconv.Atoi(addr); numErr == nil {
+		host, p = "", addr // port only, e.g. "8000"
+	} else {
+		host, p = addr, strconv.Itoa(port) // bare host, e.g. "127.0.0.1" or "::1"
+	}
+	if portSet {
+		p = strconv.Itoa(port)
+	}
+	return net.JoinHostPort(host, p)
+}
+
 type lastWinsString struct{ p *string }
 
 func (v lastWinsString) Set(s string) error { *v.p = s; return nil }
@@ -151,7 +187,7 @@ func parseFlags() error {
 	kingpin.Flag("conf", "config file path, yaml format").FileVar(&gcfg.Conf)
 	kingpin.Flag("root", "root directory, default ./").Short('r').SetValue(lastWinsString{&gcfg.Root})
 	kingpin.Flag("prefix", "url prefix, eg /foo").SetValue(lastWinsString{&gcfg.Prefix})
-	kingpin.Flag("port", "listen port, default 8000").SetValue(lastWinsInt{&gcfg.Port})
+	kingpin.Flag("port", "listen port, default 8000").SetValue(explicitPortInt{lastWinsInt{&gcfg.Port}, &portFlagSet})
 	kingpin.Flag("addr", "listen address, eg 127.0.0.1:8000").Short('a').SetValue(lastWinsString{&gcfg.Addr})
 	kingpin.Flag("cert", "tls cert.pem path").SetValue(lastWinsString{&gcfg.Cert})
 	kingpin.Flag("key", "tls key.pem path").SetValue(lastWinsString{&gcfg.Key})
@@ -378,12 +414,7 @@ func main() {
 	}
 	router.PathPrefix("/").Handler(hdlr)
 
-	if gcfg.Addr == "" {
-		gcfg.Addr = fmt.Sprintf(":%d", gcfg.Port)
-	}
-	if !strings.Contains(gcfg.Addr, ":") {
-		gcfg.Addr = ":" + gcfg.Addr
-	}
+	gcfg.Addr = resolveListenAddr(gcfg.Addr, gcfg.Port, portFlagSet)
 	_, port, _ := net.SplitHostPort(gcfg.Addr)
 	log.Printf("listening on %s, local address http://%s:%s\n", strconv.Quote(gcfg.Addr), getLocalIP(), port)
 
