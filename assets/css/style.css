@@ -86,6 +86,11 @@ th .th-sort:focus {
     vertical-align: middle;
 }
 
+/* Changelog: 20261217-1310 dim rows of offline mount directories */
+.broken-mount td {
+  opacity: 0.6;
+}
+
 /* Thumbnails stay a fixed square so a large photo or the first video frame
    cannot stretch the row; the image is cropped instead of scaled down. */
 .file-thumb {

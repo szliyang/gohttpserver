@@ -74,8 +74,10 @@ type HTTPStaticServer struct {
 	NoIndex          bool
 
 	indexes []IndexFileItem
-	m       *mux.Router
-	bufPool sync.Pool // use sync.Pool caching buf to reduce gc ratio
+	// virtualDirs maps mount names (no leading slash) to the mount's server; set on the root server only.
+	virtualDirs map[string]*HTTPStaticServer
+	m           *mux.Router
+	bufPool     sync.Pool // use sync.Pool caching buf to reduce gc ratio
 }
 
 func NewHTTPStaticServer(root string, noIndex bool) *HTTPStaticServer {
@@ -706,6 +708,17 @@ type HTTPFileInfo struct {
 	Type    string `json:"type"`
 	Size    int64  `json:"size"`
 	ModTime int64  `json:"mtime"`
+	// Changelog: 20261217-1310 broken marks a mount whose directory is currently unavailable
+	Broken bool `json:"broken,omitempty"`
+}
+
+// totalIndexedSize sums the sizes of all files in the search index.
+func (s *HTTPStaticServer) totalIndexedSize() int64 {
+	var size int64
+	for _, fitem := range s.indexes {
+		size += fitem.Info.Size()
+	}
+	return size
 }
 
 type AccessTable struct {
@@ -842,10 +855,16 @@ func (s *HTTPStaticServer) hJSONList(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// Changelog: 20261217-1300 root listing shows mounts as virtual dirs; a real entry with the same name is hidden
+	atRoot := search == "" && filepath.Clean(realPath) == filepath.Clean(s.Root)
+
 	// turn file list -> json
 	lrs := make([]HTTPFileInfo, 0)
 	for path, info := range fileInfoMap {
 		if !auth.canAccess(info.Name()) {
+			continue
+		}
+		if _, shadowed := s.virtualDirs[info.Name()]; atRoot && shadowed {
 			continue
 		}
 		lr := HTTPFileInfo{
@@ -871,6 +890,23 @@ func (s *HTTPStaticServer) hJSONList(w http.ResponseWriter, r *http.Request) {
 			lr.Size = info.Size() // formatSize(info)
 		}
 		lrs = append(lrs, lr)
+	}
+
+	if atRoot {
+		for name, mount := range s.virtualDirs {
+			// Changelog: 20261217-1310 offline mounts are listed with broken=true instead of being dropped
+			entry := HTTPFileInfo{Name: name, Path: name, Type: "dir"}
+			if err := checkMountDir(mount.Root); err != nil {
+				entry.Broken = true
+			} else {
+				if fi, err := os.Stat(mount.Root); err == nil {
+					entry.ModTime = fi.ModTime().UnixNano() / 1e6
+				}
+				// Not cached: a mount may come online later, and a size cached while it was offline would stay 0.
+				entry.Size = mount.totalIndexedSize()
+			}
+			lrs = append(lrs, entry)
+		}
 	}
 
 	data, _ := json.Marshal(map[string]interface{}{
@@ -905,8 +941,10 @@ func (s *HTTPStaticServer) makeIndex() error {
 }
 
 func (s *HTTPStaticServer) historyDirSize(dir string) int64 {
+	// Changelog: 20261217-1300 cache key includes Root so mounts with equal relative paths do not share sizes
+	key := s.Root + dir
 	dirInfoSize.mutex.RLock()
-	size, ok := dirInfoSize.size[dir]
+	size, ok := dirInfoSize.size[key]
 	dirInfoSize.mutex.RUnlock()
 
 	if ok {
@@ -920,7 +958,7 @@ func (s *HTTPStaticServer) historyDirSize(dir string) int64 {
 	}
 
 	dirInfoSize.mutex.Lock()
-	dirInfoSize.size[dir] = size
+	dirInfoSize.size[key] = size
 	dirInfoSize.mutex.Unlock()
 
 	return size

@@ -45,18 +45,26 @@ func TestReadmePreviewShowdownDisablesHTML(t *testing.T) {
 	}
 }
 
-func TestReadmePreviewTemplateEscapesContent(t *testing.T) {
+// Changelog: 20261217-1320 the README preview renders HTML, so it must go through the sanitizer.
+func TestReadmePreviewTemplateSanitizesContent(t *testing.T) {
 	data, err := os.ReadFile("assets/index.html")
 	if err != nil {
 		t.Fatal(err)
 	}
 	template := string(data)
-
-	if strings.Contains(template, "{{{preview.contentHTML") || strings.Contains(template, "{{{ preview.contentHTML") {
-		t.Fatal("README preview must not use Vue raw-HTML triple curly interpolation")
+	if strings.Contains(template, "{{ preview.contentHTML }}") || strings.Contains(template, "{{{ preview.contentHTML") {
+		t.Fatal("README preview must not print contentHTML as text or as unsanitized raw HTML")
 	}
-	if !strings.Contains(template, "{{ preview.contentHTML }}") {
-		t.Fatal("README preview must use escaped Vue double curly interpolation")
+	if !strings.Contains(template, `v-html="preview.contentHTML"`) {
+		t.Fatal("README preview must render contentHTML with v-html")
+	}
+
+	js, err := os.ReadFile("assets/js/index.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(js), "that.preview.contentHTML = sanitizePreviewHTML(html)") {
+		t.Fatal("README preview HTML must pass through sanitizePreviewHTML before it is stored")
 	}
 }
 
