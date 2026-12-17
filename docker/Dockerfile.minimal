@@ -1,0 +1,15 @@
+# Minimal multi-stage image. Assets are embedded via go:embed, so only the binary is copied.
+# Changelog: 20261217-1425 add minimal multi-stage Dockerfile
+FROM golang:1.23-alpine AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 go build -ldflags '-s -w' -o /out/gohttpserver .
+
+FROM alpine:3
+# CA bundle is copied from the build stage so the runtime stage needs no apk (network) access
+COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY --from=build /out/gohttpserver /usr/local/bin/gohttpserver
+EXPOSE 8000
+ENTRYPOINT [ "/usr/local/bin/gohttpserver" ]
