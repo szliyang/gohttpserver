@@ -171,18 +171,53 @@ func parseFlags() error {
 
 	kingpin.Parse() // first parse conf
 
-	if gcfg.Conf != nil {
+	var ymlData []byte
+	var err error
+	switch {
+	case gcfg.Conf != nil:
 		defer func() {
 			kingpin.Parse() // command line priority high than conf
 		}()
-		ymlData, err := ioutil.ReadAll(gcfg.Conf)
-		if err != nil {
-			return err
-		}
-		return yaml.Unmarshal(ymlData, &gcfg)
+		ymlData, err = ioutil.ReadAll(gcfg.Conf)
+	case defaultConfPath() != "":
+		// Changelog: 20261217-1411 without --conf, auto-load .gohttpserver.yml from the working dir or home dir
+		path := defaultConfPath()
+		log.Printf("load default config: %s", path)
+		defer func() {
+			kingpin.Parse() // command line priority high than conf
+		}()
+		ymlData, err = ioutil.ReadFile(path)
+	default:
+		return nil
 	}
-	return nil
+	if err != nil {
+		return err
+	}
+	return yaml.Unmarshal(ymlData, &gcfg)
 }
+
+// Changelog: 20261217-1411 defaultConfPath returns the first existing .gohttpserver.yml in the working dir, then in the home dir
+// Changelog: 20261217-1420 defaultConfPath also checks ~/.config/gohttpserver/config.yml as the last candidate
+func defaultConfPath() string {
+	var candidates []string
+	if wd, err := os.Getwd(); err == nil {
+		candidates = append(candidates, filepath.Join(wd, defaultConfName))
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		candidates = append(candidates,
+			filepath.Join(home, defaultConfName),
+			filepath.Join(home, ".config", "gohttpserver", "config.yml"),
+		)
+	}
+	for _, p := range candidates {
+		if info, err := os.Stat(p); err == nil && !info.IsDir() {
+			return p
+		}
+	}
+	return ""
+}
+
+const defaultConfName = ".gohttpserver.yml"
 
 // Changelog: 20261217-1330 expandHome replaces a leading "~" or "~/" with the user's home directory
 func expandHome(path string) string {

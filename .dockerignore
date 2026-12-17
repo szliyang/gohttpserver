@@ -1,0 +1,11 @@
+# Build context exclusions; the image only needs Go sources, go.mod/go.sum and assets/
+.git
+.gitignore
+dist
+docs
+testdata
+scripts
+docker
+security
+*.md
+*.exe
