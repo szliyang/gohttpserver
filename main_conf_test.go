@@ -196,6 +196,45 @@ func TestLastWinsFlagsRepeatedOccurrence(t *testing.T) {
 	}
 }
 
+// Changelog: 20261217-1527 unit tests for listen address resolution with an explicit --port
+func TestResolveListenAddr(t *testing.T) {
+	cases := []struct {
+		addr    string
+		port    int
+		portSet bool
+		want    string
+	}{
+		{"", 8000, false, ":8000"},
+		{"127.0.0.1:8000", 8000, false, "127.0.0.1:8000"},
+		{"127.0.0.1:8000", 8091, true, "127.0.0.1:8091"},
+		{":8000", 9000, true, ":9000"},
+		{"[::1]:8000", 9000, true, "[::1]:9000"},
+		{"127.0.0.1", 9000, true, "127.0.0.1:9000"},
+		{"8000", 9000, false, ":8000"},
+		{"8000", 9001, true, ":9001"},
+		{"127.0.0.1", 8000, false, "127.0.0.1:8000"},
+		{"::1", 8000, false, "[::1]:8000"},
+		{"localhost", 8000, false, "localhost:8000"},
+	}
+	for _, c := range cases {
+		if got := resolveListenAddr(c.addr, c.port, c.portSet); got != c.want {
+			t.Errorf("resolveListenAddr(%q, %d, %v) = %q, want %q", c.addr, c.port, c.portSet, got, c.want)
+		}
+	}
+}
+
+func TestExplicitPortIntRecordsFlag(t *testing.T) {
+	var port int
+	var set bool
+	v := explicitPortInt{lastWinsInt{&port}, &set}
+	if err := v.Set("9000"); err != nil {
+		t.Fatal(err)
+	}
+	if !set || port != 9000 {
+		t.Fatalf("got set=%v port=%d, want true 9000", set, port)
+	}
+}
+
 func TestLastWinsValueTypesRejectInvalidInput(t *testing.T) {
 	var n int
 	var b bool
