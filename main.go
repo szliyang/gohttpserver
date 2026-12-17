@@ -408,10 +408,8 @@ func main() {
 		w.Write(data)
 	})
 	// Changelog: 20261217-1300 register mounts before the root catch-all so they take precedence
-	for _, m := range mounts {
-		router.Handle(m.Path, m.Handler)
-		router.PathPrefix(m.Path + "/").Handler(m.Handler)
-	}
+	// Changelog: 20261217-1650 mounts also get their /-/assets/ route via registerMountRoutes
+	registerMountRoutes(router, gcfg.Prefix, mounts)
 	router.PathPrefix("/").Handler(hdlr)
 
 	gcfg.Addr = resolveListenAddr(gcfg.Addr, gcfg.Port, portFlagSet)

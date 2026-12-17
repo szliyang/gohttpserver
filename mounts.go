@@ -10,6 +10,8 @@ import (
 	"os"
 	"sort"
 	"strings"
+
+	"github.com/gorilla/mux"
 )
 
 // mountRoute is a URL path (relative to the server prefix) and the handler serving it.
@@ -102,6 +104,18 @@ func offlineGuard(dir string, next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// Changelog: 20261217-1650 registerMountRoutes serves each mount's /-/assets/ before its catch-all, fixing 404 on mount pages
+// registerMountRoutes wires the mounts into the router. The page links its assets as
+// <mount>/-/assets/..., so each mount gets an assets route before its catch-all.
+// rootPrefix is the server prefix (may be empty), matching the root's own assets route.
+func registerMountRoutes(router *mux.Router, rootPrefix string, routes []mountRoute) {
+	for _, m := range routes {
+		router.PathPrefix(m.Path + "/-/assets/").Handler(http.StripPrefix(rootPrefix+m.Path+"/-/", http.FileServer(Assets)))
+		router.Handle(m.Path, m.Handler)
+		router.PathPrefix(m.Path + "/").Handler(m.Handler)
+	}
 }
 
 // copySettingsFrom copies the per-server options that a mount should inherit from its parent.

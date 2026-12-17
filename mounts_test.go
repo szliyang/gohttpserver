@@ -83,11 +83,17 @@ func TestMountsVirtualRootListingAndRouting(t *testing.T) {
 	// Mirror main.go: mounts are routed under the prefix before the root catch-all.
 	mainRouter := mux.NewRouter()
 	router := mainRouter.PathPrefix(root.Prefix).Subrouter()
-	for _, m := range routes {
-		router.Handle(m.Path, m.Handler)
-		router.PathPrefix(m.Path + "/").Handler(m.Handler)
-	}
+	registerMountRoutes(router, root.Prefix, routes)
 	router.PathPrefix("/").Handler(root)
+
+	// Changelog: 20261217-1650 regression: mount pages link /<mount>/-/assets/..., which must not 404
+	for _, path := range []string{"/base/docs/-/assets/favicon.png", "/base/docs/-/assets/js/index.js"} {
+		rec := httptest.NewRecorder()
+		mainRouter.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusOK {
+			t.Errorf("mount asset %s: code=%d", path, rec.Code)
+		}
+	}
 
 	// Root listing: the real file plus both mounts, with the real "docs" dir hidden by the mount.
 	rec := httptest.NewRecorder()
