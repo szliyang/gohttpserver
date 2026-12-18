@@ -66,10 +66,18 @@
           </ul>
 
           [[if not .NoIndex ]]
-          <form class="navbar-form navbar-right">
+          <!-- Changelog: 20261218-0910 search can match file names or file contents (mode=content) -->
+          <form id="search-form" class="navbar-form navbar-right" v-on:submit="onSearchSubmit($event)">
             <div class="input-group">
-              <input type="text" name="search" class="form-control" placeholder="Search text" v-bind:value="search"
-                autofocus>
+              <span class="input-group-addon search-mode-addon">
+                <select name="mode" class="search-mode-select" v-model="searchMode" aria-label="Search mode">
+                  <option value="name">Names</option>
+                  <option value="content">Contents</option>
+                </select>
+              </span>
+              <input type="text" name="search" class="form-control"
+                v-bind:placeholder="searchMode == 'content' ? 'Search file contents' : 'Search file names'"
+                v-bind:value="search" autofocus>
               <span class="input-group-btn">
                 <button class="btn btn-default" type="submit">
                   <span class="glyphicon glyphicon-search"></span>
@@ -97,7 +105,46 @@
           {{breadcrumb.slice(-1)[0].name}}
         </li>
       </ol>
-      <table class="table table-hover" v-if="!previewMode">
+      <!-- Changelog: 20261218-0910 content search: file type picker and streamed results -->
+      <div class="content-search-types" v-if="searchMode == 'content'">
+        <span class="content-search-label">File types:</span>
+        <label class="checkbox-inline" v-for="t in contentTypes">
+          <input type="checkbox" form="search-form" name="ext" v-bind:value="t.value" v-model="contentExts"
+            v-bind:disabled="anyTypeChosen && t.value != '*'"> {{t.label}}
+        </label>
+      </div>
+      <div class="content-results" v-if="contentMode">
+        <div class="content-status">
+          <!-- Changelog: 20261218-1100 explicit way back from content search to the file list -->
+          <button class="btn btn-xs btn-default content-back" v-on:click="exitContentSearch()">
+            <i class="fa fa-arrow-left"></i> Back to files
+          </button>
+          <span v-if="contentSearch.running">
+            <i class="fa fa-spinner fa-spin"></i>
+            Searching {{contentSearch.done}} / {{contentSearch.total}} files
+          </span>
+          <span v-else>
+            Scanned {{contentSearch.done}} files, {{contentSearch.files.length}} matched, {{contentSearch.matches}} lines
+          </span>
+          <span v-if="contentSearch.truncated" class="text-warning"> · Results truncated: {{contentSearch.reason}}</span>
+          <button v-if="contentSearch.running" class="btn btn-xs btn-default" v-on:click="cancelContentSearch()">Cancel</button>
+        </div>
+        <div class="progress content-progress" v-if="contentSearch.running">
+          <div class="progress-bar progress-bar-striped active" v-bind:style="{width: contentProgressPct + '%'}"></div>
+        </div>
+        <div class="alert alert-danger" v-if="contentSearch.error">{{contentSearch.error}}</div>
+        <div class="content-empty" v-if="!contentSearch.running && !contentSearch.error && contentSearch.files.length == 0">No matches.</div>
+        <div class="content-hit" v-for="f in sortedContentFiles" track-by="href">
+          <div class="content-hit-head">
+            <a v-bind:href="f.href"><i class="fa fa-file-text-o"></i> {{f.path}}</a>
+            <span class="badge">{{f.matches}}</span>
+          </div>
+          <div class="content-snippet" v-for="s in f.snippets">
+            <span class="content-line-no">{{s.n}}</span><span class="content-line-text"><span v-for="seg in highlight(s.t)" v-bind:class="{'content-hit-term': seg.hit}">{{seg.t}}</span></span>
+          </div>
+        </div>
+      </div>
+      <table class="table table-hover" v-if="!previewMode && !contentMode">
         <thead>
           <tr>
             <td colspan=4>
