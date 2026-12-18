@@ -134,3 +134,23 @@ th .th-sort:focus {
     vertical-align: middle;
 }
 
+
+/* Changelog: 20261218-0910 content search: mode select, file type picker, streamed results */
+.search-mode-addon { padding: 0; border: 0; background: transparent; }
+.search-mode-select { height: 30px; width: auto; padding: 0 6px; border-radius: 4px; }
+.content-search-types { margin: 0 0 10px; }
+.content-search-types .checkbox-inline { margin-right: 10px; }
+.content-search-label { margin-right: 8px; opacity: 0.7; }
+.content-results { margin-bottom: 20px; }
+.content-status { margin: 8px 0; }
+.content-progress { height: 6px; margin-bottom: 10px; }
+.content-empty { opacity: 0.7; padding: 12px 0; }
+.content-hit { border-top: 1px solid rgba(128, 128, 128, 0.25); padding: 8px 0; }
+.content-hit-head a { font-weight: bold; word-break: break-all; }
+.content-hit-head .badge { margin-left: 6px; }
+.content-snippet { font-family: Menlo, Consolas, monospace; font-size: 12px; padding: 2px 0 2px 8px; white-space: pre-wrap; word-break: break-all; }
+.content-line-no { display: inline-block; min-width: 3em; margin-right: 10px; text-align: right; opacity: 0.6; user-select: none; }
+.content-hit-term { background: #ffe066; color: #000; border-radius: 2px; }
+
+/* Changelog: 20261218-1100 back-to-files button in the content search status bar */
+.content-back { margin-right: 8px; }

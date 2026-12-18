@@ -151,6 +151,11 @@ func (s *HTTPStaticServer) getRealPath(r *http.Request) string {
 func (s *HTTPStaticServer) hIndex(w http.ResponseWriter, r *http.Request) {
 	path := mux.Vars(r)["path"]
 	realPath := s.getRealPath(r)
+	// Changelog: 20261218-0910 mode=content routes to the streaming content search (contentsearch.go)
+	if r.FormValue("json") == "true" && r.FormValue("mode") == "content" {
+		s.hContentSearch(w, r)
+		return
+	}
 	if r.FormValue("json") == "true" {
 		s.hJSONList(w, r)
 		return

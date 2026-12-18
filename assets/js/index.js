@@ -115,6 +115,128 @@ function sanitizePreviewHTML(html) {
   return body.innerHTML;
 }
 
+// Changelog: 20261218-0910 content search: file type choices, defaults and streaming client (mirrors contentsearch.go)
+var CONTENT_SEARCH_TYPES = [
+  {value: 'txt', label: 'txt'}, {value: 'md', label: 'md'}, {value: 'html', label: 'html'},
+  {value: 'py', label: 'py'}, {value: 'js', label: 'js'}, {value: 'go', label: 'go'},
+  {value: 'css', label: 'css'}, {value: 'ts', label: 'ts'},
+  {value: '*', label: '* (any, checked by header)'},
+];
+var CONTENT_SEARCH_DEFAULT_EXTS = ['txt', 'md', 'html', 'py', 'js', 'go', 'css', 'ts'];
+var contentSearchXHR = null; // kept out of Vue data so Vue does not observe the request object
+
+function currentSearchParams() {
+  try {
+    return new URLSearchParams(window.location.search);
+  } catch (e) {
+    return new URLSearchParams('');
+  }
+}
+
+function initialContentExts() {
+  var given = currentSearchParams().getAll('ext');
+  if (given.length === 0) {
+    return CONTENT_SEARCH_DEFAULT_EXTS.slice();
+  }
+  var known = CONTENT_SEARCH_TYPES.map(function (t) { return t.value; });
+  return given.join(',').split(',').map(function (v) { return v.trim().toLowerCase(); })
+    .filter(function (v, i, all) { return known.indexOf(v) >= 0 && all.indexOf(v) === i; });
+}
+
+// Same split as the server: spaces separate terms, a leading "-" excludes (excluded terms are not highlighted).
+function contentQueryTerms(query) {
+  return query.toLowerCase().split(/\s+/).filter(function (t) {
+    return t !== '' && t.charAt(0) !== '-';
+  });
+}
+
+function escapeRegExp(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function emptyContentSearch(terms) {
+  return {
+    running: false, done: 0, total: 0, files: [], matches: 0,
+    truncated: false, reason: '', error: '', terms: terms || [],
+  };
+}
+
+function startContentSearch() {
+  if (contentSearchXHR) {
+    contentSearchXHR.abort();
+    contentSearchXHR = null;
+  }
+  var params = currentSearchParams();
+  var query = params.get('search') || '';
+  vm.contentSearch = emptyContentSearch(contentQueryTerms(query));
+  vm.contentSearch.running = true;
+  vm.updateBreadcrumb(window.location.pathname);
+
+  var finished = false;
+  var offset = 0;
+  var pending = '';
+
+  var fail = function (message) {
+    finished = true;
+    vm.contentSearch.running = false;
+    vm.contentSearch.error = message;
+  };
+
+  var handleLine = function (line) {
+    if (line.trim() === '') return;
+    var msg;
+    try {
+      msg = JSON.parse(line);
+    } catch (e) {
+      return;
+    }
+    var cs = vm.contentSearch;
+    if (msg.type === 'start') {
+      cs.total = msg.total;
+    } else if (msg.type === 'progress') {
+      cs.done = msg.done;
+    } else if (msg.type === 'file') {
+      cs.files.push(msg);
+      cs.matches += msg.matches;
+    } else if (msg.type === 'done') {
+      finished = true;
+      cs.done = msg.done;
+      cs.truncated = msg.truncated;
+      cs.reason = msg.reason;
+      cs.running = false;
+    }
+  };
+
+  params.set('json', 'true');
+  var xhr = new XMLHttpRequest();
+  contentSearchXHR = xhr;
+  xhr.open('GET', window.location.pathname + '?' + params.toString(), true);
+  // Results arrive as NDJSON; each progress event parses only the newly received lines.
+  xhr.onprogress = function () {
+    var text = xhr.responseText;
+    pending += text.slice(offset);
+    offset = text.length;
+    var lines = pending.split('\n');
+    pending = lines.pop();
+    lines.forEach(handleLine);
+  };
+  xhr.onload = function () {
+    if (xhr.status !== 200) {
+      fail(xhr.responseText || ('HTTP ' + xhr.status));
+      return;
+    }
+    handleLine(pending);
+    pending = '';
+    if (!finished) {
+      fail('Search ended before it finished.');
+    }
+  };
+  xhr.onerror = function () {
+    fail('Network error while searching.');
+  };
+  xhr.send();
+}
+
 var vm = new Vue({
   el: "#app",
   data: {
@@ -136,6 +258,13 @@ var vm = new Vue({
     mtimeTypeFromNow: false, // or fromNow
     auth: {},
     search: getQueryString("search"),
+    // Changelog: 20261218-1030 default search mode is content; old links with ?search= but no mode stay on names
+    searchMode: currentSearchParams().get('mode') === 'content' ? 'content'
+      : (currentSearchParams().get('mode') === 'name' || currentSearchParams().get('search') ? 'name' : 'content'),
+    contentMode: currentSearchParams().get('mode') === 'content' && !!currentSearchParams().get('search'),
+    contentTypes: CONTENT_SEARCH_TYPES,
+    contentExts: initialContentExts(),
+    contentSearch: emptyContentSearch(),
     page: 1,
     pageSize: 100,
     pageSizeOptions: [50, 100, 200],
@@ -197,6 +326,19 @@ var vm = new Vue({
 
       return this.sortFiles(files);
     },
+    // Changelog: 20261218-0910 content search computed helpers
+    anyTypeChosen: function () {
+      return this.contentExts.indexOf('*') >= 0;
+    },
+    sortedContentFiles: function () {
+      return this.contentSearch.files.slice().sort(function (a, b) {
+        return a.path < b.path ? -1 : (a.path > b.path ? 1 : 0);
+      });
+    },
+    contentProgressPct: function () {
+      var total = this.contentSearch.total;
+      return total ? Math.min(100, Math.round(this.contentSearch.done * 100 / total)) : 0;
+    },
     totalPages: function () {
       return Math.max(1, Math.ceil(this.computedFiles.length / this.pageSize));
     },
@@ -209,6 +351,12 @@ var vm = new Vue({
     // Keep the current page in range, e.g. after the last item of a page was deleted.
     computedFiles: function () {
       this.clampPage();
+    },
+    // Changelog: 20261218-0910 "any type" excludes the named types
+    contentExts: function (val) {
+      if (val.indexOf('*') >= 0 && val.length > 1) {
+        this.contentExts = ['*'];
+      }
     },
     pageSize: function () {
       this.page = 1;
@@ -251,6 +399,42 @@ var vm = new Vue({
     });
   },
   methods: {
+    // Changelog: 20261218-0910 an empty type selection is rejected before the form submits
+    onSearchSubmit: function (e) {
+      if (this.searchMode === 'content' && this.contentExts.length === 0) {
+        e.preventDefault();
+        alert('Select at least one file type.');
+      }
+    },
+    // Changelog: 20261218-1100 leaving content search drops ?search/mode and returns to the current directory listing
+    exitContentSearch: function () {
+      if (contentSearchXHR) {
+        contentSearchXHR.abort();
+        contentSearchXHR = null;
+      }
+      window.location.href = window.location.pathname;
+    },
+    cancelContentSearch: function () {
+      if (contentSearchXHR) {
+        contentSearchXHR.abort();
+        contentSearchXHR = null;
+      }
+      this.contentSearch.running = false;
+      this.contentSearch.truncated = true;
+      this.contentSearch.reason = 'cancelled';
+    },
+    // Splits text into {t, hit} segments so the template can highlight terms without v-html.
+    highlight: function (text) {
+      var terms = this.contentSearch.terms || [];
+      if (terms.length === 0) {
+        return [{t: text, hit: false}];
+      }
+      var pattern = terms.slice().sort(function (a, b) { return b.length - a.length; })
+        .map(escapeRegExp).join('|');
+      return text.split(new RegExp('(' + pattern + ')', 'gi'))
+        .map(function (part, i) { return {t: part, hit: i % 2 === 1}; })
+        .filter(function (seg) { return seg.t !== ''; });
+    },
     getEncodePath: function (filepath) {
       return pathJoin([location.pathname].concat(filepath.split("/").map(v => encodeURIComponent(v))))
     },
@@ -468,6 +652,12 @@ var vm = new Vue({
       e.preventDefault()
     },
     changePath: function (reqPath, e) {
+      // Changelog: 20261218-0910 leaving a content search navigates, so the search state is dropped
+      if (this.contentMode) {
+        window.location.href = reqPath;
+        e.preventDefault();
+        return;
+      }
       loadFileOrDir(reqPath);
       e.preventDefault()
     },
@@ -583,7 +773,8 @@ var vm = new Vue({
 })
 
 window.onpopstate = function (event) {
-  if (location.search.match(/\?search=/)) {
+  // Changelog: 20261218-0910 match search anywhere in the query (mode= may come first)
+  if (location.search.match(/[?&]search=/)) {
     location.reload();
     return;
   }
@@ -653,7 +844,12 @@ $(function () {
   });
 
   // For page first loading
-  loadFileList(location.pathname + location.search, true)
+  // Changelog: 20261218-0910 content search streams its own results instead of the file list
+  if (vm.contentMode) {
+    startContentSearch();
+  } else {
+    loadFileList(location.pathname + location.search, true)
+  }
 
   // update version
   $.getJSON("/-/sysinfo", function (res) {
