@@ -73,6 +73,8 @@ type HTTPStaticServer struct {
 	AuthType         string
 	DeepPathMaxDepth int
 	NoIndex          bool
+	// Changelog: 20261218-1555 Transform is the default for folders without their own transform key in .ghs.yml
+	Transform bool
 
 	indexes []IndexFileItem
 	// virtualDirs maps mount names (no leading slash) to the mount's server; set on the root server only.
@@ -99,7 +101,8 @@ func NewHTTPStaticServer(root string, noIndex bool) *HTTPStaticServer {
 		bufPool: sync.Pool{
 			New: func() interface{} { return make([]byte, 32*1024) },
 		},
-		NoIndex: noIndex,
+		NoIndex:   noIndex,
+		Transform: true,
 	}
 
 	if !noIndex {
@@ -190,10 +193,15 @@ func (s *HTTPStaticServer) hIndex(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		// Changelog: 20261218-1555 markdown and code files are rendered for page navigations (transform.go)
+		if s.serveTransformed(w, r, realPath) {
+			return
+		}
 		if r.FormValue("download") == "true" {
 			w.Header().Set("Content-Disposition", "attachment; filename="+strconv.Quote(filepath.Base(path)))
 		}
-		http.ServeFile(w, r, realPath)
+		// Changelog: 20261218-1622 raw files get nosniff, and text without a known type is served as text/plain (transform.go)
+		serveRawFile(w, r, realPath)
 	}
 }
 
@@ -310,6 +318,11 @@ func (s *HTTPStaticServer) hDelete(w http.ResponseWriter, req *http.Request) {
 const maxUploadFieldSize = 4096
 
 func (s *HTTPStaticServer) hUploadOrMkdir(w http.ResponseWriter, req *http.Request) {
+	// Changelog: 20261218-1555 POST ?op=transform&enable=... switches automatic rendering for this folder (transform.go)
+	if req.URL.Query().Get("op") == "transform" {
+		s.hSetTransform(w, req)
+		return
+	}
 	dirpath := s.getRealPath(req)
 
 	auth := s.readAccessConf(dirpath)
@@ -705,7 +718,7 @@ func (s *HTTPStaticServer) genPlistLink(data []byte) (plistUrl string, err error
 }
 
 func (s *HTTPStaticServer) hFileOrDirectory(w http.ResponseWriter, r *http.Request) {
-	http.ServeFile(w, r, s.getRealPath(r))
+	serveRawFile(w, r, s.getRealPath(r))
 }
 
 type HTTPFileInfo struct {
@@ -741,8 +754,10 @@ type UserControl struct {
 }
 
 type AccessConf struct {
-	Upload       bool          `yaml:"upload" json:"upload"`
-	Delete       bool          `yaml:"delete" json:"delete"`
+	Upload bool `yaml:"upload" json:"upload"`
+	Delete bool `yaml:"delete" json:"delete"`
+	// Changelog: 20261218-1555 transform turns automatic rendering of markdown and code files on or off for this folder and its children
+	Transform    bool          `yaml:"transform" json:"transform"`
 	Users        []UserControl `yaml:"users" json:"users"`
 	AccessTables []AccessTable `yaml:"accessTables"`
 }
@@ -998,8 +1013,9 @@ func (s *HTTPStaticServer) findIndex(text string) []IndexFileItem {
 
 func (s *HTTPStaticServer) defaultAccessConf() AccessConf {
 	return AccessConf{
-		Upload: s.Upload,
-		Delete: s.Delete,
+		Upload:    s.Upload,
+		Delete:    s.Delete,
+		Transform: s.Transform,
 	}
 }
 

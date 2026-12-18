@@ -128,4 +128,6 @@ func (s *HTTPStaticServer) copySettingsFrom(src *HTTPStaticServer) {
 	s.GoogleTrackerID = src.GoogleTrackerID
 	s.AuthType = src.AuthType
 	s.DeepPathMaxDepth = src.DeepPathMaxDepth
+	// Changelog: 20261218-1555 mounts inherit the global transform switch
+	s.Transform = src.Transform
 }

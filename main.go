@@ -55,6 +55,10 @@ type Configure struct {
 	} `yaml:"auth"`
 	DeepPathMaxDepth int  `yaml:"deep-path-max-depth"`
 	NoIndex          bool `yaml:"no-index"`
+	// Changelog: 20261218-1555 automatic rendering of markdown and code files (transform.go); on by default
+	NoTransform        bool `yaml:"no-transform"`
+	TransformCacheSize int  `yaml:"transform-cache-size"`
+	TransformMaxSize   int  `yaml:"transform-max-size"`
 }
 
 type httpLogger struct{}
@@ -181,6 +185,8 @@ func parseFlags() error {
 	gcfg.Title = "Go HTTP File Server"
 	gcfg.DeepPathMaxDepth = 5
 	gcfg.NoIndex = false
+	gcfg.TransformCacheSize = defaultTransformCacheSize // Changelog: 20261218-1555
+	gcfg.TransformMaxSize = defaultTransformMaxSize     // Changelog: 20261218-1555
 
 	kingpin.HelpFlag.Short('h')
 	kingpin.Version(versionMessage())
@@ -204,6 +210,10 @@ func parseFlags() error {
 	kingpin.Flag("google-tracker-id", "set to empty to disable it").SetValue(lastWinsString{&gcfg.GoogleTrackerID})
 	kingpin.Flag("deep-path-max-depth", "set to -1 to not combine dirs").SetValue(lastWinsInt{&gcfg.DeepPathMaxDepth})
 	kingpin.Flag("no-index", "disable indexing").SetValue(lastWinsBool{&gcfg.NoIndex})
+	// Changelog: 20261218-1555 flags for automatic rendering of markdown and code files
+	kingpin.Flag("no-transform", "disable rendering of markdown and code files in the browser").SetValue(lastWinsBool{&gcfg.NoTransform})
+	kingpin.Flag("transform-cache-size", "number of rendered pages kept in memory, 0 disables the cache").SetValue(lastWinsInt{&gcfg.TransformCacheSize})
+	kingpin.Flag("transform-max-size", "files larger than this many bytes are served raw").SetValue(lastWinsInt{&gcfg.TransformMaxSize})
 
 	kingpin.Parse() // first parse conf
 
@@ -340,6 +350,9 @@ func main() {
 	ss.Delete = gcfg.Delete
 	ss.AuthType = gcfg.Auth.Type
 	ss.DeepPathMaxDepth = gcfg.DeepPathMaxDepth
+	// Changelog: 20261218-1555 apply the transform switch and the cache and size limits
+	ss.Transform = !gcfg.NoTransform
+	configureTransform(gcfg.TransformCacheSize, gcfg.TransformMaxSize)
 
 	if gcfg.PlistProxy != "" {
 		u, err := url.Parse(gcfg.PlistProxy)
