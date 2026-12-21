@@ -1,5 +1,7 @@
 #!/bin/bash -
 
+# 20261220-2006 新增 darwin/arm64 (mac-arm64) 编译目标
+
 set -eu
 
 VERSION=$(git describe --abbrev=0 --tags)
@@ -29,6 +31,7 @@ build() {
 
 build linux arm linux-arm
 build darwin amd64 mac-amd64
+build darwin arm64 mac-arm64
 build linux amd64 linux-amd64
 build linux 386 linux-386
 build windows amd64 win-amd64.exe
