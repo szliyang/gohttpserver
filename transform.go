@@ -2,6 +2,7 @@ package main
 
 // Changelog: 20261218-1555 automatic rendering: markdown and code files are returned as HTML when opened in a browser (see docs/20261218-1550 - done - 文件自动转译设计.md)
 // Changelog: 20261221-1500 csv and tsv files render as a table, first 1000 rows, one text color per column (renderCSV)
+// Changelog: 20261221-1519 json files are pretty-printed, and object keys get one color per nesting level (renderJSON); invalid json falls back to code highlighting
 
 import (
 	"bytes"
@@ -9,6 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/csv"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"html"
 	"html/template"
@@ -21,6 +23,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"unicode"
@@ -46,7 +49,8 @@ import (
 // Changelog: 20261218-1625 bumped to 2: the code page padding changed, so browsers must not reuse the cached 304 pages
 // Changelog: 20261221-1610 bumped to 3: UTF-16 decoding and csv tab sniffing change the output for the same file, so old ETags must not revalidate to 304
 // Changelog: 20261221-1640 bumped to 4: code pages are centered, so cached 304 pages must not be reused
-const transformVersion = "4"
+// Changelog: 20261221-1519 bumped to 5: json files are rendered as pretty-printed, level-colored keys instead of plain code
+const transformVersion = "5"
 
 const (
 	defaultTransformCacheSize = 10
@@ -66,6 +70,7 @@ const (
 	transformMarkdown
 	transformCode
 	transformCSV
+	transformJSON // Changelog: 20261221-1519 json files get their own kind so they can be pretty-printed
 )
 
 // transformExts lists the extensions that are rendered. html and svg are
@@ -91,7 +96,7 @@ var transformExts = map[string]transformKind{
 	"rb":       transformCode,
 	"php":      transformCode,
 	"sh":       transformCode,
-	"json":     transformCode,
+	"json":     transformJSON, // Changelog: 20261221-1519 was transformCode
 	"css":      transformCode,
 	"sql":      transformCode,
 	"toml":     transformCode,
@@ -476,6 +481,154 @@ func csvColumnClass(i int) string {
 	return fmt.Sprintf("k%d", i%csvPaletteSize)
 }
 
+// jsonKeyLevels is the number of key colors. Keys deeper than this reuse the colors in order.
+const jsonKeyLevels = 6
+
+// jsonCSS colors keys by nesting level (jk0 is the outermost object's keys) and
+// strings by value type. Numbers, booleans and null keep the page text color.
+// Changelog: 20261221-1519 json key colors by level and string values in green (renderJSON)
+const jsonCSS = `
+.json-page { box-sizing: border-box; max-width: 980px; margin: 0 auto; padding: 56px 16px 16px; }
+.json-pre { margin: 0; font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre; overflow: auto; tab-size: 2; }
+.jv-s { color: #116329; }
+.jk0 { color: #0969da; } .jk1 { color: #8250df; } .jk2 { color: #bf3989; }
+.jk3 { color: #9a6700; } .jk4 { color: #0a7c86; } .jk5 { color: #cf222e; }
+@media (prefers-color-scheme: dark) {
+  .jv-s { color: #7ee787; }
+  .jk0 { color: #58a6ff; } .jk1 { color: #d2a8ff; } .jk2 { color: #f778ba; }
+  .jk3 { color: #e3b341; } .jk4 { color: #39c5cf; } .jk5 { color: #ff7b72; }
+}
+`
+
+// renderJSON returns the pretty-printed body for a json file, with keys wrapped
+// in jk<level> spans and string values in jv-s spans. Object keys are kept in
+// file order. Numbers are written as they appear in the file. It returns an
+// error for invalid json, so the caller can fall back to code highlighting.
+// Changelog: 20261221-1519 renderJSON: streaming tokens keep key order and number text; level = number of enclosing objects
+func renderJSON(src string) (string, error) {
+	src = strings.TrimPrefix(src, "\ufeff")
+	dec := json.NewDecoder(strings.NewReader(src))
+	dec.UseNumber()
+	var b strings.Builder
+	if err := writeJSONValue(&b, dec, 0, 0); err != nil {
+		return "", err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return "", fmt.Errorf("unexpected data after the json value")
+	}
+	return `<pre class="json-pre">` + b.String() + `</pre>`, nil
+}
+
+// writeJSONValue writes one value. indent is the current indentation depth and
+// depth is the number of objects that enclose this value.
+func writeJSONValue(b *strings.Builder, dec *json.Decoder, indent, depth int) error {
+	tok, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	switch t := tok.(type) {
+	case json.Delim:
+		switch t {
+		case '{':
+			return writeJSONObject(b, dec, indent, depth)
+		case '[':
+			return writeJSONArray(b, dec, indent, depth)
+		}
+		return fmt.Errorf("unexpected %v", t)
+	case string:
+		b.WriteString(`<span class="jv-s">` + html.EscapeString(jsonQuote(t)) + `</span>`)
+	case json.Number:
+		b.WriteString(html.EscapeString(t.String()))
+	case bool:
+		b.WriteString(strconv.FormatBool(t))
+	case nil:
+		b.WriteString("null")
+	}
+	return nil
+}
+
+// writeJSONObject writes an object. Its keys are one level deeper than depth.
+func writeJSONObject(b *strings.Builder, dec *json.Decoder, indent, depth int) error {
+	b.WriteString("{")
+	first := true
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		key, ok := tok.(string)
+		if !ok {
+			return fmt.Errorf("object key is not a string")
+		}
+		if !first {
+			b.WriteString(",")
+		}
+		first = false
+		b.WriteString("\n" + strings.Repeat("  ", indent+1))
+		fmt.Fprintf(b, `<span class="jk%d">%s</span>: `, (depth)%jsonKeyLevels, html.EscapeString(jsonQuote(key)))
+		if err := writeJSONValue(b, dec, indent+1, depth+1); err != nil {
+			return err
+		}
+	}
+	if err := expectJSONDelim(dec, '}'); err != nil {
+		return err
+	}
+	if first {
+		b.WriteString("}")
+		return nil
+	}
+	b.WriteString("\n" + strings.Repeat("  ", indent) + "}")
+	return nil
+}
+
+// writeJSONArray writes an array. Its items share the depth of the array, so
+// keys inside an object item are one level deeper than the array's own key.
+func writeJSONArray(b *strings.Builder, dec *json.Decoder, indent, depth int) error {
+	b.WriteString("[")
+	first := true
+	for dec.More() {
+		if !first {
+			b.WriteString(",")
+		}
+		first = false
+		b.WriteString("\n" + strings.Repeat("  ", indent+1))
+		if err := writeJSONValue(b, dec, indent+1, depth); err != nil {
+			return err
+		}
+	}
+	if err := expectJSONDelim(dec, ']'); err != nil {
+		return err
+	}
+	if first {
+		b.WriteString("]")
+		return nil
+	}
+	b.WriteString("\n" + strings.Repeat("  ", indent) + "]")
+	return nil
+}
+
+// expectJSONDelim consumes the closing bracket of a container.
+func expectJSONDelim(dec *json.Decoder, want json.Delim) error {
+	tok, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	if d, ok := tok.(json.Delim); !ok || d != want {
+		return fmt.Errorf("expected %v, got %v", want, tok)
+	}
+	return nil
+}
+
+// jsonQuote returns s as a json string literal. Unlike json.Marshal it keeps
+// <, > and & readable; the caller still HTML-escapes the result.
+func jsonQuote(s string) string {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.Encode(s)
+	return strings.TrimSuffix(buf.String(), "\n")
+}
+
 type transformPageData struct {
 	Title     string
 	Class     string
@@ -516,6 +669,15 @@ func renderTransform(realPath string, kind transformKind, parent string) ([]byte
 		data.TOC = toc
 		data.HasTOC = len(toc) > 0
 		data.CSS = template.CSS(markdownCSS + transformBaseCSS)
+	case transformJSON:
+		// Changelog: 20261221-1519 valid json is pretty-printed with level-colored keys; invalid json falls through to code highlighting
+		if body, err := renderJSON(content); err == nil {
+			data.Class = "json-page"
+			data.Body = template.HTML(body)
+			data.CSS = template.CSS(jsonCSS + transformBaseCSS)
+			break
+		}
+		fallthrough
 	case transformCode:
 		body, sheet, err := renderCode(name, content)
 		if err != nil {
