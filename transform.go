@@ -1,13 +1,16 @@
 package main
 
 // Changelog: 20261218-1555 automatic rendering: markdown and code files are returned as HTML when opened in a browser (see docs/20261218-1550 - done - 文件自动转译设计.md)
+// Changelog: 20261221-1500 csv and tsv files render as a table, first 1000 rows, one text color per column (renderCSV)
 
 import (
 	"bytes"
 	"container/list"
 	"crypto/sha256"
+	"encoding/csv"
 	"encoding/hex"
 	"fmt"
+	"html"
 	"html/template"
 	"io"
 	"log"
@@ -35,12 +38,15 @@ import (
 	"github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/text"
 	"golang.org/x/text/encoding/simplifiedchinese"
+	xunicode "golang.org/x/text/encoding/unicode"
 	xtransform "golang.org/x/text/transform"
 )
 
 // transformVersion is part of the cache key. Bump it when the rendered output changes.
 // Changelog: 20261218-1625 bumped to 2: the code page padding changed, so browsers must not reuse the cached 304 pages
-const transformVersion = "2"
+// Changelog: 20261221-1610 bumped to 3: UTF-16 decoding and csv tab sniffing change the output for the same file, so old ETags must not revalidate to 304
+// Changelog: 20261221-1640 bumped to 4: code pages are centered, so cached 304 pages must not be reused
+const transformVersion = "4"
 
 const (
 	defaultTransformCacheSize = 10
@@ -59,6 +65,7 @@ const (
 	transformNone transformKind = iota
 	transformMarkdown
 	transformCode
+	transformCSV
 )
 
 // transformExts lists the extensions that are rendered. html and svg are
@@ -90,6 +97,11 @@ var transformExts = map[string]transformKind{
 	"toml":     transformCode,
 	"yaml":     transformCode,
 	"yml":      transformCode,
+	"bat":      transformCode, // Changelog: 20261221-1630 bat, cmd and ps1 scripts are shown as highlighted code instead of downloaded (.bat is typed as a program)
+	"cmd":      transformCode,
+	"ps1":      transformCode,
+	"csv":      transformCSV,
+	"tsv":      transformCSV,
 }
 
 // transformKindFor returns how a file name is rendered, or transformNone.
@@ -130,7 +142,8 @@ const transformBaseCSS = `
 body { margin: 0; background: #fff; color: #1f2328; }
 .markdown-page { box-sizing: border-box; max-width: 980px; margin: 0 auto; padding: 32px 16px; }
 .markdown-body h1, .markdown-body h2, .markdown-body h3, .markdown-body h4 { scroll-margin-top: 24px; }
-.code-page { box-sizing: border-box; padding: 56px 16px 16px; } /* top padding keeps the toolbar (top 14px, 30px tall) off the code */
+/* Changelog: 20261221-1640 code pages are centered with the same 980px width as markdown pages */
+.code-page { box-sizing: border-box; max-width: 980px; margin: 0 auto; padding: 56px 16px 16px; } /* top padding keeps the toolbar (top 14px, 30px tall) off the code */
 .code-page pre { overflow: auto; font-size: 13px; line-height: 1.5; }
 
 body.has-toc { margin-left: 260px; }
@@ -230,9 +243,17 @@ var transformPage = template.Must(template.New("transform").Parse(`<!doctype htm
 </html>
 `))
 
-// decodeText returns UTF-8 text. Files that are not valid UTF-8 are read as
-// GBK, the same fallback the content search uses.
+// decodeText returns UTF-8 text. A UTF-16 byte order mark (what Excel writes
+// for "Unicode text") is decoded as UTF-16. Other files that are not valid
+// UTF-8 are read as GBK, the same fallback the content search uses.
+// Changelog: 20261221-1600 UTF-16 files with a byte order mark are decoded (Excel "Unicode text" exports)
 func decodeText(src []byte) string {
+	if len(src) >= 2 && ((src[0] == 0xFF && src[1] == 0xFE) || (src[0] == 0xFE && src[1] == 0xFF)) {
+		dec := xunicode.UTF16(xunicode.BigEndian, xunicode.UseBOM).NewDecoder()
+		if out, _, err := xtransform.Bytes(dec, src); err == nil {
+			return string(out)
+		}
+	}
 	if utf8.Valid(src) {
 		return string(src)
 	}
@@ -362,6 +383,99 @@ func renderCode(name, src string) (body, css string, err error) {
 	return out.String(), sheet.String(), nil
 }
 
+// csvPreviewRows caps the table. The rest of the file stays one click away ("查看源码").
+const csvPreviewRows = 1000
+
+// csvPaletteSize is the number of column colors in csvCSS. Column i uses class k(i % csvPaletteSize).
+const csvPaletteSize = 8
+
+// csvCSS colors each column by its class. Light values are for white pages,
+// dark values for the dark page; both keep text readable on their background.
+const csvCSS = `
+.csv-page { box-sizing: border-box; padding: 56px 16px 16px; } /* top padding keeps the toolbar off the table */
+.csv-wrap { overflow-x: auto; border: 1px solid #d0d7de; border-radius: 6px; }
+.csv-table { border-collapse: collapse; width: max-content; min-width: 100%; font-size: 13px; line-height: 1.5; }
+.csv-table th, .csv-table td { padding: 6px 10px; border-bottom: 1px solid #d8dee4; border-right: 1px solid #eaeef2; text-align: left; vertical-align: top; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 480px; }
+.csv-table th { background: #f6f8fa; font-weight: 600; }
+.csv-note { margin: 12px 0 0; font-size: 12px; color: #656d76; }
+.k0 { color: #0969da; } .k1 { color: #1a7f37; } .k2 { color: #9a6700; } .k3 { color: #cf222e; }
+.k4 { color: #8250df; } .k5 { color: #bf3989; } .k6 { color: #0a7c86; } .k7 { color: #953800; }
+@media (prefers-color-scheme: dark) {
+  .csv-wrap { border-color: #30363d; }
+  .csv-table th, .csv-table td { border-color: #30363d; }
+  .csv-table th { background: #161b22; }
+  .csv-note { color: #8b949e; }
+  .k0 { color: #58a6ff; } .k1 { color: #56d364; } .k2 { color: #e3b341; } .k3 { color: #ff7b72; }
+  .k4 { color: #d2a8ff; } .k5 { color: #f778ba; } .k6 { color: #39c5cf; } .k7 { color: #ffa657; }
+}
+`
+
+// renderCSV returns the table body for a csv (comma) or tsv (tab) file.
+// The first row is the header. Rows may have different lengths, and quotes
+// may be loose. Cells are escaped here because the body is written as HTML.
+func renderCSV(name, src string) (string, error) {
+	comma := ','
+	if strings.EqualFold(filepath.Ext(name), ".tsv") {
+		comma = '\t'
+	}
+	src = strings.TrimPrefix(src, "\ufeff")
+	// Changelog: 20261221-1600 a .csv whose first line has more tabs than commas is split on tabs
+	if comma == ',' {
+		first, _, _ := strings.Cut(src, "\n")
+		if strings.Count(first, "\t") > strings.Count(first, ",") {
+			comma = '\t'
+		}
+	}
+	r := csv.NewReader(strings.NewReader(src))
+	r.Comma = comma
+	r.FieldsPerRecord = -1
+	r.LazyQuotes = true
+
+	var rows [][]string
+	truncated := false
+	for {
+		rec, err := r.Read()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return "", err
+		}
+		if len(rows) == csvPreviewRows {
+			truncated = true
+			break
+		}
+		rows = append(rows, rec)
+	}
+	if len(rows) == 0 {
+		return `<p class="csv-note">文件没有内容</p>`, nil
+	}
+
+	var b strings.Builder
+	b.WriteString(`<div class="csv-wrap"><table class="csv-table"><thead><tr>`)
+	for i, cell := range rows[0] {
+		fmt.Fprintf(&b, `<th class="%s">%s</th>`, csvColumnClass(i), html.EscapeString(cell))
+	}
+	b.WriteString(`</tr></thead><tbody>`)
+	for _, rec := range rows[1:] {
+		b.WriteString(`<tr>`)
+		for i, cell := range rec {
+			fmt.Fprintf(&b, `<td class="%s">%s</td>`, csvColumnClass(i), html.EscapeString(cell))
+		}
+		b.WriteString(`</tr>`)
+	}
+	b.WriteString(`</tbody></table></div>`)
+	if truncated {
+		fmt.Fprintf(&b, `<p class="csv-note">仅显示前 %d 行，完整内容请点击「查看源码」</p>`, csvPreviewRows)
+	}
+	return b.String(), nil
+}
+
+// csvColumnClass returns the color class for column i (0-based).
+func csvColumnClass(i int) string {
+	return fmt.Sprintf("k%d", i%csvPaletteSize)
+}
+
 type transformPageData struct {
 	Title     string
 	Class     string
@@ -410,6 +524,14 @@ func renderTransform(realPath string, kind transformKind, parent string) ([]byte
 		data.Class = "code-page"
 		data.Body = template.HTML(body)
 		data.CSS = template.CSS(sheet + transformBaseCSS)
+	case transformCSV:
+		body, err := renderCSV(name, content)
+		if err != nil {
+			return nil, err
+		}
+		data.Class = "csv-page"
+		data.Body = template.HTML(body)
+		data.CSS = template.CSS(csvCSS + transformBaseCSS)
 	default:
 		return nil, fmt.Errorf("no transformer for %s", name)
 	}

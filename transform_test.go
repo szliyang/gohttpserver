@@ -3,6 +3,7 @@ package main
 // Changelog: 20261218-1555 tests for automatic rendering of markdown and code files (transform.go)
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/gorilla/mux"
 	"golang.org/x/text/encoding/simplifiedchinese"
+	xunicode "golang.org/x/text/encoding/unicode"
 )
 
 // newTransformServer returns a server rooted at a temp dir, with the global
@@ -204,6 +206,10 @@ func TestTransformCodePageHighlightsAndEscapes(t *testing.T) {
 	if strings.Contains(body, "<b>hi</b>") {
 		t.Error("code content must not be emitted as markup")
 	}
+	// Changelog: 20261221-1640 code pages are centered in a 980px column
+	if !strings.Contains(body, ".code-page { box-sizing: border-box; max-width: 980px; margin: 0 auto;") {
+		t.Error("code page must be centered with max-width 980px")
+	}
 }
 
 func TestTransformGBKMarkdown(t *testing.T) {
@@ -291,11 +297,196 @@ func TestTransformKindFor(t *testing.T) {
 		"photo.png":   transformNone,
 		".ghs.yml":    transformNone,
 		"deploy.yaml": transformCode,
+		"data.csv":    transformCSV,
+		"TABLE.TSV":   transformCSV,
+		"run.bat":     transformCode,
+		"setup.CMD":   transformCode,
+		"deploy.ps1":  transformCode,
 	}
 	for name, want := range cases {
 		if got := transformKindFor(name); got != want {
 			t.Errorf("transformKindFor(%q) = %v, want %v", name, got, want)
 		}
+	}
+}
+
+// Changelog: 20261221-1500 tests for csv and tsv preview: table, escaping, column colors, delimiter, encoding, row cap (transform.go renderCSV)
+func TestCSVPageRendersTableWithColumnClasses(t *testing.T) {
+	server, root := newTransformServer(t)
+	writeTransformFile(t, root, "data.csv", "name,amount,note\n张三,12,<b>x</b>\nLi,3,ok\n")
+
+	rec := httptest.NewRecorder()
+	server.ServeHTTP(rec, navigate("/data.csv"))
+	body := rec.Body.String()
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
+		t.Errorf("Content-Type = %q, want text/html", ct)
+	}
+	for _, want := range []string{
+		`<th class="k0">name</th>`,
+		`<th class="k1">amount</th>`,
+		`<th class="k2">note</th>`,
+		`<td class="k0">张三</td>`,
+		`<td class="k1">12</td>`,
+		`&lt;b&gt;x&lt;/b&gt;`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("body missing %s", want)
+		}
+	}
+	if strings.Contains(body, "<b>x</b>") {
+		t.Error("cell content must not be emitted as markup")
+	}
+}
+
+func TestCSVColumnColorsCycleAndAreDefined(t *testing.T) {
+	header := make([]string, 10)
+	for i := range header {
+		header[i] = fmt.Sprintf("c%d", i)
+	}
+	body, err := renderCSV("wide.csv", strings.Join(header, ",")+"\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(body, `<th class="k0">c8</th>`) || !strings.Contains(body, `<th class="k1">c9</th>`) {
+		t.Errorf("columns beyond the palette must cycle back to k0, k1: %s", body)
+	}
+	for i := 0; i < csvPaletteSize; i++ {
+		if !strings.Contains(csvCSS, fmt.Sprintf(".k%d {", i)) {
+			t.Errorf("csvCSS has no rule for k%d", i)
+		}
+	}
+}
+
+func TestCSVTSVUsesTabDelimiter(t *testing.T) {
+	server, root := newTransformServer(t)
+	writeTransformFile(t, root, "table.tsv", "a,x\tb\n1,2\t3\n")
+
+	rec := httptest.NewRecorder()
+	server.ServeHTTP(rec, navigate("/table.tsv"))
+	body := rec.Body.String()
+
+	if !strings.Contains(body, `<th class="k0">a,x</th>`) || !strings.Contains(body, `<th class="k1">b</th>`) {
+		t.Errorf("tsv must split on tabs, body: %s", body)
+	}
+	if !strings.Contains(body, `<td class="k1">3</td>`) {
+		t.Errorf("tsv data row not split on tabs, body: %s", body)
+	}
+}
+
+func TestCSVRaggedRowsAndQuotedFields(t *testing.T) {
+	body, err := renderCSV("r.csv", "a,b,c\n1,\"x,y\"\n\"multi\nline\",2,3,4\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`<td class="k1">x,y</td>`,
+		"<td class=\"k0\">multi\nline</td>",
+		`<td class="k3">4</td>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("body missing %q: %s", want, body)
+		}
+	}
+}
+
+func TestCSVStripsUTF8BOMAndDecodesGBK(t *testing.T) {
+	body, err := renderCSV("bom.csv", "\ufeffname,x\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(body, `<th class="k0">name</th>`) {
+		t.Errorf("BOM must not stay in the first header cell: %s", body)
+	}
+
+	server, root := newTransformServer(t)
+	gbk, err := simplifiedchinese.GBK.NewEncoder().String("姓名,金额\n张三,1\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTransformFile(t, root, "gbk.csv", gbk)
+	rec := httptest.NewRecorder()
+	server.ServeHTTP(rec, navigate("/gbk.csv"))
+	if !strings.Contains(rec.Body.String(), `<th class="k0">姓名</th>`) {
+		t.Errorf("GBK csv must be decoded: %s", rec.Body.String())
+	}
+}
+
+// Changelog: 20261221-1600 tests for UTF-16 with BOM and tab sniffing in .csv files (transform.go decodeText, renderCSV)
+func TestCSVUTF16TabFileRendersHeader(t *testing.T) {
+	server, root := newTransformServer(t)
+	utf16le, err := xunicode.UTF16(xunicode.LittleEndian, xunicode.UseBOM).NewEncoder().String("Fiscal Year\tQTY\r\nFY-27\t12\r\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTransformFile(t, root, "Attach Base.csv", utf16le)
+
+	rec := httptest.NewRecorder()
+	server.ServeHTTP(rec, navigate("/Attach%20Base.csv"))
+	body := rec.Body.String()
+	for _, want := range []string{`<th class="k0">Fiscal Year</th>`, `<th class="k1">QTY</th>`, `<td class="k1">12</td>`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("UTF-16 tab file missing %s: %s", want, body)
+		}
+	}
+	if strings.Contains(body, "\x00") {
+		t.Error("decoded text must not keep NUL bytes")
+	}
+}
+
+func TestCSVSniffsTabWhenFirstLineHasMoreTabs(t *testing.T) {
+	body, err := renderCSV("tabs.csv", "a\tb\tc,d\n1\t2\t3\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(body, `<th class="k2">c,d</th>`) {
+		t.Errorf("first line with more tabs must split on tabs: %s", body)
+	}
+	body, err = renderCSV("commas.csv", "a,b\tc\n1,2\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(body, "<th class=\"k0\">a</th>") || !strings.Contains(body, "<th class=\"k1\">b\tc</th>") {
+		t.Errorf("comma file must keep comma split: %s", body)
+	}
+}
+
+func TestCSVPreviewCapsRowsAndNotesIt(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("id\n")
+	for i := 0; i < csvPreviewRows+5; i++ {
+		fmt.Fprintf(&b, "%d\n", i)
+	}
+	body, err := renderCSV("big.csv", b.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Count(body, "<tr>"); got != csvPreviewRows {
+		t.Errorf("rendered %d rows, want %d (header included)", got, csvPreviewRows)
+	}
+	if !strings.Contains(body, "仅显示前 1000 行") {
+		t.Error("truncated preview must say so")
+	}
+}
+
+func TestCSVRawAndEmptyFile(t *testing.T) {
+	server, root := newTransformServer(t)
+	writeTransformFile(t, root, "data.csv", "a,b\n1,2\n")
+	writeTransformFile(t, root, "empty.csv", "")
+
+	rec := httptest.NewRecorder()
+	server.ServeHTTP(rec, navigate("/data.csv?raw=1"))
+	if rec.Body.String() != "a,b\n1,2\n" {
+		t.Errorf("raw csv must be the source bytes, got %q", rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	server.ServeHTTP(rec, navigate("/empty.csv"))
+	if !strings.Contains(rec.Body.String(), "文件没有内容") {
+		t.Errorf("empty csv must show an empty note: %s", rec.Body.String())
 	}
 }
 
