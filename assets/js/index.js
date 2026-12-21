@@ -680,6 +680,20 @@ var vm = new Vue({
         }
       })
     },
+    // Changelog: 20261218-1555 flips the folder's transform key in .ghs.yml, then reloads the listing
+    toggleTransform: function () {
+      var enable = !this.auth.transform
+      $.ajax({
+        url: location.pathname + "?op=transform&enable=" + enable,
+        method: "POST",
+        success: function () {
+          loadFileList(location.pathname + location.search, false)
+        },
+        error: function (jqXHR, textStatus, errorThrown) {
+          showErrorMessage(jqXHR)
+        }
+      })
+    },
     makeDirectory: function () {
       var name = window.prompt("current path: " + location.pathname + "\nplease enter the new directory name", "")
       console.log(name)

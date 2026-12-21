@@ -180,6 +180,11 @@
                 <button class="btn btn-xs btn-default" v-show="auth.delete" @click="makeDirectory">
                   New Folder <i class="fa fa-folder"></i>
                 </button>
+                <!-- Changelog: 20261218-1555 folder switch for rendering .md and code files in the browser -->
+                <button class="btn btn-xs btn-default" v-show="auth.upload" v-on:click="toggleTransform"
+                  title="Render .md and code files as HTML when opened in the browser">
+                  Auto-render: {{ auth.transform ? 'on' : 'off' }}
+                </button>
               </div>
             </td>
           </tr>
