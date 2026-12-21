@@ -302,6 +302,8 @@ func TestTransformKindFor(t *testing.T) {
 		"run.bat":     transformCode,
 		"setup.CMD":   transformCode,
 		"deploy.ps1":  transformCode,
+		"config.json": transformJSON,
+		"DATA.JSON":   transformJSON,
 	}
 	for name, want := range cases {
 		if got := transformKindFor(name); got != want {
@@ -727,5 +729,85 @@ func TestWriteFolderTransformCreatesFile(t *testing.T) {
 		if strings.HasSuffix(e.Name(), ".tmp") {
 			t.Errorf("temporary file left behind: %s", e.Name())
 		}
+	}
+}
+
+// Changelog: 20261221-1519 tests for json rendering: level colors, key order, number text, escaping, invalid fallback (transform.go renderJSON)
+func TestJSONPageColorsKeysByLevel(t *testing.T) {
+	server, root := newTransformServer(t)
+	writeTransformFile(t, root, "report.json", `{"source":"a<b>&c","categories":{"battery":{"fy27_spend":61650522.0,"ok":true,"none":null}},"list":[]}`)
+
+	rec := httptest.NewRecorder()
+	server.ServeHTTP(rec, navigate("/report.json"))
+	body := rec.Body.String()
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if !strings.Contains(body, `class="json-page"`) {
+		t.Error("valid json must use the json page")
+	}
+	for _, want := range []string{
+		`<span class="jk0">&#34;source&#34;</span>`,
+		`<span class="jk0">&#34;categories&#34;</span>`,
+		`<span class="jk1">&#34;battery&#34;</span>`,
+		`<span class="jk2">&#34;fy27_spend&#34;</span>`,
+		`61650522.0`,
+		`<span class="jv-s">&#34;a&lt;b&gt;&amp;c&#34;</span>`,
+		`<span class="jk0">&#34;list&#34;</span>: []`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("body missing %s", want)
+		}
+	}
+	if strings.Contains(body, "\\u0026") {
+		t.Error("ampersand must not be escaped as \\u0026 in the display")
+	}
+	// keys keep file order: source must come before categories
+	if strings.Index(body, "source") > strings.Index(body, "categories") {
+		t.Error("object keys must keep file order")
+	}
+}
+
+func TestJSONInvalidFallsBackToCodeHighlight(t *testing.T) {
+	server, root := newTransformServer(t)
+	writeTransformFile(t, root, "broken.json", "{\"a\": 1,\n")
+
+	rec := httptest.NewRecorder()
+	server.ServeHTTP(rec, navigate("/broken.json"))
+	body := rec.Body.String()
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if !strings.Contains(body, `class="code-page"`) || !strings.Contains(body, `class="chroma"`) {
+		t.Error("invalid json must fall back to code highlighting")
+	}
+}
+
+func TestJSONTrailingDataIsInvalid(t *testing.T) {
+	if _, err := renderJSON(`{"a":1} {"b":2}`); err == nil {
+		t.Error("two top-level values must not render as json")
+	}
+	body, err := renderJSON("\ufeff[1, \"x\", {}]")
+	if err != nil {
+		t.Fatalf("valid json with BOM: %v", err)
+	}
+	if !strings.Contains(body, `<span class="jv-s">&#34;x&#34;</span>`) || !strings.Contains(body, "{}") {
+		t.Errorf("unexpected body %q", body)
+	}
+}
+
+func TestJSONKeyClassCyclesAfterSixLevels(t *testing.T) {
+	src := strings.Repeat(`{"k":`, 8) + "1" + strings.Repeat("}", 8)
+	body, err := renderJSON(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(body, `<span class="jk0">&#34;k&#34;</span>`) || !strings.Contains(body, `<span class="jk5">&#34;k&#34;</span>`) {
+		t.Error("levels 1 to 6 must use jk0 to jk5")
+	}
+	if !strings.Contains(body, `<span class="jk0">&#34;k&#34;</span>: {`) {
+		t.Error("level 7 must reuse jk0")
 	}
 }
