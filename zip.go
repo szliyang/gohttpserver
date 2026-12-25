@@ -80,7 +80,10 @@ func (z *Zip) Add(relpath, abspath string) error {
 	return err
 }
 
-func CompressToZip(w http.ResponseWriter, rootDir string) {
+// CompressToZip writes rootDir as a zip. allowed, when not nil, decides each entry
+// below rootDir; a directory it rejects is skipped with its whole subtree.
+// Changelog: 20261225-0938 archives honour accessTables through the allowed hook
+func CompressToZip(w http.ResponseWriter, rootDir string, allowed func(path string, info os.FileInfo) bool) {
 	rootDir = filepath.Clean(rootDir)
 	zipFileName := filepath.Base(rootDir) + ".zip"
 
@@ -91,8 +94,17 @@ func CompressToZip(w http.ResponseWriter, rootDir string) {
 	defer zw.Close()
 
 	filepath.Walk(rootDir, func(path string, info os.FileInfo, err error) error {
+		if err != nil || info == nil {
+			return nil
+		}
 		zipPath := path[len(rootDir):]
 		if info.Name() == YAMLCONF { // ignore .ghs.yml for security
+			return nil
+		}
+		if path != rootDir && allowed != nil && !allowed(path, info) {
+			if info.IsDir() {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		return zw.Add(zipPath, path)

@@ -592,8 +592,25 @@ func (s *HTTPStaticServer) hInfo(w http.ResponseWriter, r *http.Request) {
 	w.Write(data)
 }
 
+// Changelog: 20261225-0938 archives apply the same accessTables rules as the listing
 func (s *HTTPStaticServer) hZip(w http.ResponseWriter, r *http.Request) {
-	CompressToZip(w, s.getRealPath(r))
+	CompressToZip(w, s.getRealPath(r), s.zipAccessFilter())
+}
+
+// zipAccessFilter applies accessTables to archive entries the way the listing does:
+// an entry is included only when its parent directory's rules allow its name.
+// The rules are read once per directory.
+func (s *HTTPStaticServer) zipAccessFilter() func(path string, info os.FileInfo) bool {
+	confs := make(map[string]AccessConf)
+	return func(path string, info os.FileInfo) bool {
+		dir := filepath.Dir(path)
+		ac, ok := confs[dir]
+		if !ok {
+			ac = s.readAccessConf(dir)
+			confs[dir] = ac
+		}
+		return ac.canAccess(info.Name())
+	}
 }
 
 func (s *HTTPStaticServer) hUnzip(w http.ResponseWriter, r *http.Request) {
