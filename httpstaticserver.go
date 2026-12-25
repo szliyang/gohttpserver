@@ -154,9 +154,36 @@ func (s *HTTPStaticServer) getRealPath(r *http.Request) string {
 	return filepath.ToSlash(realPath)
 }
 
+// pathAccessible reports whether every directory on realPath, and the final
+// name, is allowed by the accessTables of the directory that contains it.
+// Changelog: 20261225-1028 direct URLs obey accessTables the same way listings do
+func (s *HTTPStaticServer) pathAccessible(realPath string) bool {
+	rel, err := filepath.Rel(s.Root, realPath)
+	if err != nil || rel == "." {
+		return true
+	}
+	dir := s.Root
+	for _, name := range strings.Split(filepath.ToSlash(rel), "/") {
+		if name == "" || name == "." {
+			continue
+		}
+		ac := s.readAccessConf(dir)
+		if !ac.canAccess(name) {
+			return false
+		}
+		dir = filepath.Join(dir, name)
+	}
+	return true
+}
+
 func (s *HTTPStaticServer) hIndex(w http.ResponseWriter, r *http.Request) {
 	path := mux.Vars(r)["path"]
 	realPath := s.getRealPath(r)
+	// Changelog: 20261225-1028 entries hidden by accessTables answer 404 here, as they are absent from listings
+	if !s.pathAccessible(realPath) {
+		http.NotFound(w, r)
+		return
+	}
 	// Changelog: 20261218-0910 mode=content routes to the streaming content search (contentsearch.go)
 	if r.FormValue("json") == "true" && r.FormValue("mode") == "content" {
 		s.hContentSearch(w, r)
