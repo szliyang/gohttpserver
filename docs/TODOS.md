@@ -68,7 +68,7 @@
 - [x] html、svg 响应使用沙箱 CSP
 - [x] 支持 `safeMode` 配置解析，默认开启，`--no-safe-mode` 关闭
 - [ ] `.ghs.yml` 加强规则（增加拦截名或键名，不能关闭安全模式），设计见第 8 节，暂未实现
-- [ ] 在浏览器中实测列表的 protected 标记、遮掉后的预览、沙箱页面的渲染（尚未用浏览器验证）
+- [x] 在浏览器中实测列表的 protected 标记、遮掉后的预览、沙箱页面的渲染
 - [x] 在测试页上人工验证遮掉与拦截效果（已验收）
 
 ## 20261225-1002 - done - 安全模式与相关修复
@@ -76,7 +76,8 @@
 - [x] 归档（zip）遵守 accessTables 规则
 - [x] 文本文件的扩展名若映射为浏览器会下载的类型（如 `.crt`），按 `text/plain` 显示
 - [x] 原始文件响应使用 `Cache-Control: no-cache` 与带版本号的 ETag，忽略无 ETag 缓存的 `If-Modified-Since`，旧缓存收到完整 200
-- [ ] 直接 URL 访问 accessTables 隐藏的文件仍返回 200（既有问题，待决定是否修复）
-- [ ] 用多文件 HTML 页面验证沙箱 CSP 对同源相对资源的影响
-- [ ] 排查测试页 console 报告的 3 个错误
-- [ ] 密钥扫描 hook 对 `safemode/safemode_test.go` 中假 PEM 和连接串 fixture 的告警，需决定白名单或保持现状
+- [x] 直接 URL 访问 accessTables 隐藏的文件或目录返回 404（既有问题，已修复并补回归测试）
+- [x] 用多文件 HTML 页面验证沙箱 CSP 对同源相对资源的影响
+- [x] 排查并修复测试页 console 的 3 个错误：CSP 允许 `data:` 字体，无外部登录时 `/-/user` 返回 `null`，Google Analytics 默认关闭
+- [x] 配置根路径 `/favicon.ico`
+- [x] 密钥扫描 hook 对 `safemode/safemode_test.go` 中假 PEM 和连接串 fixture 的告警：决定保持现状，不加白名单
