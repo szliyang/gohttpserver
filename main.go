@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/ioutil"
 	"log"
 	"net"
@@ -433,6 +434,18 @@ func main() {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Content-Length", fmt.Sprintf("%d", len(data)))
 		w.Write(data)
+	})
+	// Changelog: 20261225-1045 browsers request /favicon.ico from the origin root when no icon link is given; serve the embedded icon there
+	mainRouter.HandleFunc("/favicon.ico", func(w http.ResponseWriter, r *http.Request) {
+		f, err := Assets.Open("assets/favicon.ico")
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		defer f.Close()
+		w.Header().Set("Content-Type", "image/x-icon")
+		w.Header().Set("Cache-Control", "public, max-age=86400")
+		io.Copy(w, f)
 	})
 	// Changelog: 20261225-1038 without an external login the page still asks /-/user; answer null instead of 404
 	if gcfg.Auth.Type != "openid" && gcfg.Auth.Type != "oauth2-proxy" {
