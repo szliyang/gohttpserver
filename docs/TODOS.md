@@ -90,4 +90,4 @@
 - [ ] 手机宽度下搜索输入框偏窄，是否调整布局待决定
 - [ ] 写入和删除路径（上传、`DELETE`）尚未检查 accessTables 隐藏的条目
 - [x] 不收紧 CORS 通配头 `Access-Control-Allow-Origin: *`，保持既有设计
-- [x] 搜索按钮文字改为英文 "Search names" / "Search contents"
+- [x] 搜索按钮改为查找图标加 names / contents
