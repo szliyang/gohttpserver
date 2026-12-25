@@ -169,6 +169,19 @@ accessTables:
   allow: true
 ```
 
+### Safe mode
+Safe mode is on by default. It works on file content, not only on extensions:
+
+- Files named like private keys (`*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`, `.git-credentials`, `.ghs.yml`) are not served. They stay in the listing, marked `protected`, and direct URLs return 404.
+- A text file that contains a PEM private key block is not served, whatever its name.
+- Config-like files (name contains `config`, `conf`, `setting`, `secret`, `cred`, `password`, `passwd` or `.env`) have the values of keys such as `password`, `token`, `secret` and `api_key` masked as `******`. The masking applies to preview, raw view, download, archive and content search. Such files cannot be edited online.
+- HTML and SVG pages run in a sandbox (`Content-Security-Policy: sandbox allow-scripts`), so uploaded scripts cannot use this site's login.
+- Other binary files download instead of previewing. Images, video, audio and PDF keep their inline display.
+
+Safe mode is applied on the root server and inherited by mounts. Turn it off with `--no-safe-mode`, or with `safeMode.enabled: false` in the config file. The rules are described in [docs/20261225-0850 - design - 安全模式设计.md](docs/20261225-0850%20-%20design%20-%20安全模式设计.md).
+
+This is best-effort. Content checks are heuristic, and files larger than `safeMode.maxScanSize` (50 KB by default) are only checked in their first bytes. Use access control on the server, not safe mode, to protect sensitive files.
+
 ### ipa plist proxy
 This is used for server on which https is enabled. default use <https://plistproxy.herokuapp.com/plist>
 

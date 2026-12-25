@@ -130,4 +130,6 @@ func (s *HTTPStaticServer) copySettingsFrom(src *HTTPStaticServer) {
 	s.DeepPathMaxDepth = src.DeepPathMaxDepth
 	// Changelog: 20261218-1555 mounts inherit the global transform switch
 	s.Transform = src.Transform
+	// Changelog: 20261225-0923 mounts share the root's safe mode rules
+	s.Policy = src.Policy
 }

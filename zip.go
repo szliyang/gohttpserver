@@ -83,7 +83,12 @@ func (z *Zip) Add(relpath, abspath string) error {
 // CompressToZip writes rootDir as a zip. allowed, when not nil, decides each entry
 // below rootDir; a directory it rejects is skipped with its whole subtree.
 // Changelog: 20261225-0938 archives honour accessTables through the allowed hook
-func CompressToZip(w http.ResponseWriter, rootDir string, allowed func(path string, info os.FileInfo) bool) {
+// zipFilter decides a file for CompressToZip. skip leaves it out. A non-nil
+// masked replaces the file's content in the archive.
+// Changelog: 20261225-0923 zipFilter lets safe mode shape archive entries; nil keeps the old behaviour
+type zipFilter func(abspath string) (masked []byte, skip bool)
+
+func CompressToZip(w http.ResponseWriter, rootDir string, allowed func(path string, info os.FileInfo) bool, filter zipFilter) {
 	rootDir = filepath.Clean(rootDir)
 	zipFileName := filepath.Base(rootDir) + ".zip"
 
@@ -107,8 +112,34 @@ func CompressToZip(w http.ResponseWriter, rootDir string, allowed func(path stri
 			}
 			return nil
 		}
+		if filter != nil && !info.IsDir() {
+			masked, skip := filter(path)
+			if skip {
+				return nil
+			}
+			if masked != nil {
+				return zw.addBytes(zipPath, info, masked)
+			}
+		}
 		return zw.Add(zipPath, path)
 	})
+}
+
+// addBytes writes an entry whose content is not the file on disk, such as a masked config.
+// Changelog: 20261225-0923 addBytes writes masked entries for CompressToZip
+func (z *Zip) addBytes(relpath string, info os.FileInfo, body []byte) error {
+	hdr, err := zip.FileInfoHeader(info)
+	if err != nil {
+		return err
+	}
+	hdr.Name = sanitizedName(relpath)
+	hdr.Method = zip.Deflate
+	writer, err := z.CreateHeader(hdr)
+	if err != nil {
+		return err
+	}
+	_, err = writer.Write(body)
+	return err
 }
 
 func ExtractFromZip(zipFile, path string, w io.Writer) (err error) {

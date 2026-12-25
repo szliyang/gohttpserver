@@ -1,5 +1,6 @@
 // Changelog: 20261218-0910 content search: streams matching lines from text files in the current view, virtual mounts included at root
 // Changelog: 20261218-1000 content search decodes GBK text files to UTF-8 so Chinese terms match
+// Changelog: 20261225-0923 content search follows safe mode: blocked files are skipped, config lines are masked before matching
 
 package main
 
@@ -21,6 +22,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/codeskyblue/gohttpserver/safemode"
 	"golang.org/x/text/encoding/simplifiedchinese"
 	"golang.org/x/text/transform"
 )
@@ -122,6 +124,9 @@ type contentJob struct {
 	path  string // shown in results, relative to the current view
 	href  string // URL path of the file
 	sniff bool   // check the header for NUL bytes before reading
+	// Changelog: 20261225-0923 policy and mask let safe mode check the file and mask config lines before matching
+	policy *safemode.Policy
+	mask   bool // config-like file: each line is masked before matching and in snippets
 }
 
 // contentWalker collects candidate files. It only reads directory entries and file info, not contents.
@@ -167,6 +172,10 @@ func (w *contentWalker) walk(srv *HTTPStaticServer, dir, display string, skip ma
 		if !e.Type().IsRegular() {
 			continue
 		}
+		// Changelog: 20261225-0923 blocked names are never searched
+		if srv.Policy.NameBlocked(name) {
+			continue
+		}
 		ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(name), "."))
 		if !w.anyType && !w.exts[ext] {
 			continue
@@ -180,10 +189,12 @@ func (w *contentWalker) walk(srv *HTTPStaticServer, dir, display string, skip ma
 			continue
 		}
 		w.jobs = append(w.jobs, contentJob{
-			real:  full,
-			path:  display + name,
-			href:  srv.Prefix + "/" + escapeURLPath(filepath.ToSlash(rel)),
-			sniff: w.anyType,
+			real:   full,
+			path:   display + name,
+			href:   srv.Prefix + "/" + escapeURLPath(filepath.ToSlash(rel)),
+			sniff:  w.anyType,
+			policy: srv.Policy,
+			mask:   srv.Policy.IsConfigCandidate(name),
 		})
 	}
 }
@@ -306,6 +317,11 @@ func searchContentFile(ctx context.Context, job contentJob, q contentQuery) (con
 	}
 	defer f.Close()
 
+	// Changelog: 20261225-0923 safe mode: a file that serving would block is not searched either
+	if job.policy.On() && !safeSearchAllowed(job) {
+		return contentFileHit{}, false
+	}
+
 	r, ok := openTextReader(f, job.sniff)
 	if !ok {
 		return contentFileHit{}, false
@@ -322,6 +338,11 @@ func searchContentFile(ctx context.Context, job contentJob, q contentQuery) (con
 			return contentFileHit{}, false
 		}
 		line := sc.Text()
+		// Changelog: 20261225-0923 masked before matching, so a hidden value cannot be found by searching for it
+		if job.mask {
+			masked, _ := job.policy.Redact([]byte(line))
+			line = string(masked)
+		}
 		lower := strings.ToLower(line)
 		for _, t := range q.exclude {
 			if strings.Contains(lower, t) {

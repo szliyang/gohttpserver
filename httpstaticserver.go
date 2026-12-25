@@ -23,6 +23,7 @@ import (
 
 	"regexp"
 
+	"github.com/codeskyblue/gohttpserver/safemode"
 	"github.com/go-yaml/yaml"
 	"github.com/gorilla/mux"
 	"github.com/shogo82148/androidbinary/apk"
@@ -75,6 +76,8 @@ type HTTPStaticServer struct {
 	NoIndex          bool
 	// Changelog: 20261218-1555 Transform is the default for folders without their own transform key in .ghs.yml
 	Transform bool
+	// Changelog: 20261225-0923 Policy is the safe mode rules shared with mounts; nil means safe mode is off
+	Policy *safemode.Policy
 
 	indexes []IndexFileItem
 	// virtualDirs maps mount names (no leading slash) to the mount's server; set on the root server only.
@@ -193,12 +196,21 @@ func (s *HTTPStaticServer) hIndex(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		// Changelog: 20261225-0923 safe mode runs before rendering: blocked files get 404, masked files are served masked (safemode_server.go)
+		masked, handled := s.applySafeMode(w, r, realPath)
+		if handled {
+			return
+		}
 		// Changelog: 20261218-1555 markdown and code files are rendered for page navigations (transform.go)
-		if s.serveTransformed(w, r, realPath) {
+		if s.serveTransformed(w, r, realPath, masked) {
 			return
 		}
 		if r.FormValue("download") == "true" {
 			w.Header().Set("Content-Disposition", "attachment; filename="+strconv.Quote(filepath.Base(path)))
+		}
+		if masked != nil {
+			serveMaskedContent(w, r, realPath, masked)
+			return
 		}
 		// Changelog: 20261218-1622 raw files get nosniff, and text without a known type is served as text/plain (transform.go)
 		serveRawFile(w, r, realPath)
@@ -259,6 +271,17 @@ func (s *HTTPStaticServer) hEdit(w http.ResponseWriter, r *http.Request) {
 	if !fi.Mode().IsRegular() {
 		http.Error(w, "Only regular files can be edited", http.StatusBadRequest)
 		return
+	}
+	// Changelog: 20261225-0923 safe mode: blocked files are hidden; masked files cannot be edited, since saving would write the masked values back
+	if v, _, ok, err := s.safeCheck(realPath); err == nil && ok {
+		if v.Blocked {
+			http.NotFound(w, r)
+			return
+		}
+		if v.Redacted {
+			http.Error(w, "Edit forbidden: safe mode masks secrets in this file", http.StatusForbidden)
+			return
+		}
 	}
 	if fi.Size() > maxEditableFileSize {
 		http.Error(w, "File is too large to edit (limit 2 MB)", http.StatusRequestEntityTooLarge)
@@ -563,6 +586,11 @@ func parseApkInfo(path string) (ai *ApkInfo) {
 func (s *HTTPStaticServer) hInfo(w http.ResponseWriter, r *http.Request) {
 	path := mux.Vars(r)["path"]
 	relPath := s.getRealPath(r)
+	// Changelog: 20261225-0923 safe mode hides blocked files from info too
+	if s.safeBlocked(relPath) {
+		http.NotFound(w, r)
+		return
+	}
 
 	fi, err := os.Stat(relPath)
 	if err != nil {
@@ -594,7 +622,8 @@ func (s *HTTPStaticServer) hInfo(w http.ResponseWriter, r *http.Request) {
 
 // Changelog: 20261225-0938 archives apply the same accessTables rules as the listing
 func (s *HTTPStaticServer) hZip(w http.ResponseWriter, r *http.Request) {
-	CompressToZip(w, s.getRealPath(r), s.zipAccessFilter())
+	// Changelog: 20261225-0938 archives apply accessTables and the safe mode rules
+	CompressToZip(w, s.getRealPath(r), s.zipAccessFilter(), s.safeZipFilter())
 }
 
 // zipAccessFilter applies accessTables to archive entries the way the listing does:
@@ -746,6 +775,8 @@ type HTTPFileInfo struct {
 	ModTime int64  `json:"mtime"`
 	// Changelog: 20261217-1310 broken marks a mount whose directory is currently unavailable
 	Broken bool `json:"broken,omitempty"`
+	// Changelog: 20261225-0923 protected marks a file blocked by safe mode: listed, but it cannot be opened
+	Protected bool `json:"protected,omitempty"`
 }
 
 // totalIndexedSize sums the sizes of all files in the search index.
@@ -909,6 +940,8 @@ func (s *HTTPStaticServer) hJSONList(w http.ResponseWriter, r *http.Request) {
 			Name:    info.Name(),
 			Path:    path,
 			ModTime: info.ModTime().UnixNano() / 1e6,
+			// Changelog: 20261225-0923 blocked names stay in the listing, marked protected, so they are not confusing
+			Protected: !info.IsDir() && s.Policy.NameBlocked(info.Name()),
 		}
 		if search != "" {
 			name, err := filepath.Rel(requestPath, path)

@@ -318,7 +318,8 @@ func TestEditFileWiring(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		`v-if="auth.upload && isEditable(f.name)"`,
+		// Changelog: 20261225-0923 the edit button also hides for files protected by safe mode
+		`v-if="auth.upload && isEditable(f.name) && !f.protected"`,
 		`?op=edit`,
 	} {
 		if !strings.Contains(string(list), want) {
