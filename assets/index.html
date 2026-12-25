@@ -66,22 +66,14 @@
           </ul>
 
           [[if not .NoIndex ]]
-          <!-- Changelog: 20261218-0910 search can match file names or file contents (mode=content) -->
-          <form id="search-form" class="navbar-form navbar-right" v-on:submit="onSearchSubmit($event)">
+          <!-- Changelog: 20261225-1050 two search buttons replace the mode dropdown: the button pressed sets mode (name or content) -->
+          <form id="search-form" class="navbar-form navbar-right">
             <div class="input-group">
-              <span class="input-group-addon search-mode-addon">
-                <select name="mode" class="search-mode-select" v-model="searchMode" aria-label="Search mode">
-                  <option value="name">Names</option>
-                  <option value="content">Contents</option>
-                </select>
-              </span>
               <input type="text" name="search" class="form-control"
-                v-bind:placeholder="searchMode == 'content' ? 'Search file contents' : 'Search file names'"
-                v-bind:value="search" autofocus>
+                placeholder="Search" v-bind:value="search" autofocus>
               <span class="input-group-btn">
-                <button class="btn btn-default" type="submit">
-                  <span class="glyphicon glyphicon-search"></span>
-                </button>
+                <button class="btn btn-default" type="submit" name="mode" value="name"><span class="glyphicon glyphicon-search"></span> names</button>
+                <button class="btn btn-default" type="submit" name="mode" value="content"><span class="glyphicon glyphicon-search"></span> contents</button>
               </span>
             </div>
           </form>
@@ -105,14 +97,7 @@
           {{breadcrumb.slice(-1)[0].name}}
         </li>
       </ol>
-      <!-- Changelog: 20261218-0910 content search: file type picker and streamed results -->
-      <div class="content-search-types" v-if="searchMode == 'content'">
-        <span class="content-search-label">File types:</span>
-        <label class="checkbox-inline" v-for="t in contentTypes">
-          <input type="checkbox" form="search-form" name="ext" v-bind:value="t.value" v-model="contentExts"
-            v-bind:disabled="anyTypeChosen && t.value != '*'"> {{t.label}}
-        </label>
-      </div>
+      <!-- Changelog: 20261218-0910 content search: streamed results -->
       <div class="content-results" v-if="contentMode">
         <div class="content-status">
           <!-- Changelog: 20261218-1100 explicit way back from content search to the file list -->
