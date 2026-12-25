@@ -81,3 +81,13 @@
 - [x] 排查并修复测试页 console 的 3 个错误：CSP 允许 `data:` 字体，无外部登录时 `/-/user` 返回 `null`，Google Analytics 默认关闭
 - [x] 配置根路径 `/favicon.ico`
 - [x] 密钥扫描 hook 对 `safemode/safemode_test.go` 中假 PEM 和连接串 fixture 的告警：决定保持现状，不加白名单
+
+## 20261225-1104 - done - 直接访问规则、页面修复与搜索按钮
+
+- [x] 搜索入口改为"搜文件"和"搜文本内容"两个按钮，去掉文件名/内容下拉框和文件类型复选框
+- [x] 文本内容搜索按内容自动探测文本（`safemode.Classify`），去掉扩展名列表和 `*` 选项
+- [x] 手机宽度（375px）下两个搜索按钮可见、无横向溢出，搜索结果正确
+- [ ] 手机宽度下搜索输入框偏窄，是否调整布局待决定
+- [ ] 写入和删除路径（上传、`DELETE`）尚未检查 accessTables 隐藏的条目
+- [x] 不收紧 CORS 通配头 `Access-Control-Allow-Origin: *`，保持既有设计
+- [x] 搜索按钮文字改为英文 "Search names" / "Search contents"
