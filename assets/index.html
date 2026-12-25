@@ -214,17 +214,20 @@
           </tr>
         </thead>
         <tbody>
-          <tr v-for="f in pagedFiles" v-bind:class="{'broken-mount': f.broken}">
+          <!-- Changelog: 20261225-0923 safe mode: protected files stay listed, marked and not openable -->
+          <tr v-for="f in pagedFiles" v-bind:class="{'broken-mount': f.broken, 'protected-file': f.protected}">
             <td>
               <a v-on:click='clickFileOrDir(f, $event)' href="{{getEncodePath(f.name)}}">
                 <!-- ?raw=false -->
                 <!-- Thumbnails are decorative: the link text already names the file, so clicking the image reuses clickFileOrDir. -->
                 <img v-if="isImage(f)" class="file-thumb" v-bind:src="genThumbURL(f)" alt="" loading="lazy">
                 <video v-if="isVideo(f)" class="file-thumb" v-bind:src="genThumbURL(f)" preload="metadata" muted playsinline aria-hidden="true"></video>
-                <i v-if="!isImage(f) && !isVideo(f)" style="padding-right: 0.5em" class="fa" v-bind:class='genFileClass(f)'></i> {{f.name}}
+                <i v-if="!isImage(f) && !isVideo(f)" style="padding-right: 0.5em" class="fa" v-bind:class='f.protected ? "fa-lock" : genFileClass(f)'></i> {{f.name}}
               </a>
               <!-- Changelog: 20261217-1310 offline mount directories show a broken label -->
               <span v-if="f.broken" class="label label-danger" title="Mount directory is offline">broken</span>
+              <!-- Changelog: 20261225-0923 safe mode label on files it blocks -->
+              <span v-if="f.protected" class="label label-default" title="Hidden by safe mode: this file cannot be opened">protected</span>
               <!-- for search -->
               <button v-show="f.type == 'file' && f.name.indexOf('/') >= 0" class="btn btn-default btn-xs" @click="changeParentDirectory(f.path)">
                 <i class="fa fa-folder-open-o"></i>
@@ -246,19 +249,20 @@
                 </button>
               </template>
               <template v-if="f.type == 'file'">
-                <a class="btn btn-default btn-xs" v-if="auth.upload && isEditable(f.name)" v-on:click="editFile(f, $event)"
+                <!-- Changelog: 20261225-0923 protected files offer no edit, download, copy or info actions -->
+                <a class="btn btn-default btn-xs" v-if="auth.upload && isEditable(f.name) && !f.protected" v-on:click="editFile(f, $event)"
                   href="{{getEncodePath(f.name)}}?op=edit" title="Edit">
                   <span class="hidden-xs">Edit</span> <i class="fa fa-pencil"></i>
                 </a>
-                <a class="btn btn-default btn-xs hidden-xs" href="{{genDownloadURL(f)}}">
+                <a class="btn btn-default btn-xs hidden-xs" v-if="!f.protected" href="{{genDownloadURL(f)}}">
                   <span class="hidden-xs">Download</span>
                   <span class="glyphicon glyphicon-download-alt"></span>
                 </a>
-                <button class="btn btn-default btn-xs bstooltip" data-trigger="manual" data-title="Copied!"
+                <button class="btn btn-default btn-xs bstooltip" v-if="!f.protected" data-trigger="manual" data-title="Copied!"
                   data-clipboard-text="{{genDownloadURL(f)}}">
                   <i class="fa fa-copy"></i>
                 </button>
-                <button class="btn btn-default btn-xs" v-on:click="showInfo(f)">
+                <button class="btn btn-default btn-xs" v-if="!f.protected" v-on:click="showInfo(f)">
                   <span class="glyphicon glyphicon-info-sign"></span>
                 </button>
                 <button class="btn btn-default btn-xs hidden-xs" v-on:click="genQrcode(f.name)">

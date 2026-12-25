@@ -641,15 +641,19 @@ type transformPageData struct {
 }
 
 // renderTransform reads the file (bounded by transformMaxSize) and builds the full HTML page.
-func renderTransform(realPath string, kind transformKind, parent string) ([]byte, error) {
-	f, err := os.Open(realPath)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	src, err := io.ReadAll(io.LimitReader(f, transformMaxSize+1))
-	if err != nil {
-		return nil, err
+// Changelog: 20261225-0923 renderTransform renders masked bytes when safe mode supplies them
+func renderTransform(realPath string, kind transformKind, parent string, masked []byte) ([]byte, error) {
+	src := masked
+	if src == nil {
+		f, err := os.Open(realPath)
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		src, err = io.ReadAll(io.LimitReader(f, transformMaxSize+1))
+		if err != nil {
+			return nil, err
+		}
 	}
 	if int64(len(src)) > transformMaxSize {
 		return nil, fmt.Errorf("file is larger than %d bytes", transformMaxSize)
@@ -709,13 +713,38 @@ func renderTransform(realPath string, kind transformKind, parent string) ([]byte
 // serveRawFile serves a file as stored. Every raw file gets nosniff. A text file
 // whose type would come from content sniffing (no extension type, e.g. .md) is
 // served as text/plain, so a markdown file that starts with '<' cannot run as
-// HTML. Files with a known type (html, svg, images, ...) keep it.
+// HTML. Files with a browser-showable type (html, svg, images, ...) keep it.
+// Changelog: 20261225-0952 a text file whose extension maps to a type browsers download (e.g. .crt) is served as text/plain
+// Changelog: 20261225-0957 raw responses revalidate on every request, and the ETag carries rawResponseVersion, so a server change to the headers is never hidden behind a 304
 func serveRawFile(w http.ResponseWriter, r *http.Request, realPath string) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	if mime.TypeByExtension(filepath.Ext(realPath)) == "" && isTextFile(realPath) {
+	if isTextFile(realPath) && !browserShowable(mime.TypeByExtension(filepath.Ext(realPath))) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	}
+	if fi, err := os.Stat(realPath); err == nil {
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("ETag", fmt.Sprintf(`"r%s-%x-%x"`, rawResponseVersion, fi.ModTime().UnixNano(), fi.Size()))
+		// Changelog: 20261225-1001 without If-None-Match the ETag is not checked, so If-Modified-Since is dropped: a cache entry from before the ETag gets a full 200 with current headers
+		if r.Header.Get("If-None-Match") == "" {
+			r.Header.Del("If-Modified-Since")
+		}
+	}
 	http.ServeFile(w, r, realPath)
+}
+
+// rawResponseVersion changes whenever the headers of raw responses change, so
+// browsers that cached an older response revalidate and receive the new one.
+const rawResponseVersion = "2"
+
+// browserShowable reports whether a browser displays a file of this type inline.
+// Empty means the type is unknown, so it is not showable by extension alone.
+func browserShowable(ct string) bool {
+	for _, prefix := range []string{"text/", "image/", "application/json", "application/javascript", "application/xml"} {
+		if strings.HasPrefix(ct, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // isTextFile sniffs the first 512 bytes the same way net/http does, and reports
@@ -754,7 +783,8 @@ func transformETag(key string) string {
 // serveTransformed answers a page navigation to a markdown or code file with
 // the rendered HTML. It returns false, and writes nothing, when the raw file
 // should be served instead.
-func (s *HTTPStaticServer) serveTransformed(w http.ResponseWriter, r *http.Request, realPath string) bool {
+// Changelog: 20261225-0923 masked, when set, is the safe mode content to render instead of the file
+func (s *HTTPStaticServer) serveTransformed(w http.ResponseWriter, r *http.Request, realPath string, masked []byte) bool {
 	kind := transformKindFor(filepath.Base(realPath))
 	if kind == transformNone || !wantsDocument(r) {
 		return false
@@ -775,9 +805,14 @@ func (s *HTTPStaticServer) serveTransformed(w http.ResponseWriter, r *http.Reque
 
 	parent := parentURL(r.URL.Path)
 	key := transformCacheKey(realPath, fi, kind, parent)
+	if masked != nil {
+		// Changelog: 20261225-0923 masked pages are keyed by their content, so they never share a cache entry with the raw file
+		sum := sha256.Sum256(masked)
+		key += "|masked|" + hex.EncodeToString(sum[:8])
+	}
 	body, ok := transformCache.get(key)
 	if !ok {
-		body, err = renderTransform(realPath, kind, parent)
+		body, err = renderTransform(realPath, kind, parent, masked)
 		if err != nil {
 			log.Printf("transform %s: %v; serving the raw file", realPath, err)
 			return false

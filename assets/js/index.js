@@ -633,7 +633,8 @@ var vm = new Vue({
     },
     clickFileOrDir: function (f, e) {
       // Changelog: 20261217-1310 offline mounts cannot be opened
-      if (f.broken) {
+      // Changelog: 20261225-0923 files blocked by safe mode cannot be opened either
+      if (f.broken || f.protected) {
         e.preventDefault()
         return
       }

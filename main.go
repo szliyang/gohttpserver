@@ -21,6 +21,7 @@ import (
 
 	"github.com/alecthomas/kingpin"
 	accesslog "github.com/codeskyblue/go-accesslog"
+	"github.com/codeskyblue/gohttpserver/safemode"
 	"github.com/go-yaml/yaml"
 	"github.com/goji/httpauth"
 	"github.com/gorilla/handlers"
@@ -59,6 +60,9 @@ type Configure struct {
 	NoTransform        bool `yaml:"no-transform"`
 	TransformCacheSize int  `yaml:"transform-cache-size"`
 	TransformMaxSize   int  `yaml:"transform-max-size"`
+	// Changelog: 20261225-0923 safe mode rules (safemode package); on by default, --no-safe-mode turns it off
+	SafeMode   safemode.Config `yaml:"safeMode"`
+	NoSafeMode bool            `yaml:"no-safe-mode"`
 }
 
 type httpLogger struct{}
@@ -187,6 +191,7 @@ func parseFlags() error {
 	gcfg.NoIndex = false
 	gcfg.TransformCacheSize = defaultTransformCacheSize // Changelog: 20261218-1555
 	gcfg.TransformMaxSize = defaultTransformMaxSize     // Changelog: 20261218-1555
+	gcfg.SafeMode = safemode.DefaultConfig()            // Changelog: 20261225-0923
 
 	kingpin.HelpFlag.Short('h')
 	kingpin.Version(versionMessage())
@@ -214,6 +219,8 @@ func parseFlags() error {
 	kingpin.Flag("no-transform", "disable rendering of markdown and code files in the browser").SetValue(lastWinsBool{&gcfg.NoTransform})
 	kingpin.Flag("transform-cache-size", "number of rendered pages kept in memory, 0 disables the cache").SetValue(lastWinsInt{&gcfg.TransformCacheSize})
 	kingpin.Flag("transform-max-size", "files larger than this many bytes are served raw").SetValue(lastWinsInt{&gcfg.TransformMaxSize})
+	// Changelog: 20261225-0923 --no-safe-mode turns off the safe mode rules
+	kingpin.Flag("no-safe-mode", "disable safe mode: no blocking, masking or sandboxing of files").SetValue(lastWinsBool{&gcfg.NoSafeMode})
 
 	kingpin.Parse() // first parse conf
 
@@ -353,6 +360,12 @@ func main() {
 	// Changelog: 20261218-1555 apply the transform switch and the cache and size limits
 	ss.Transform = !gcfg.NoTransform
 	configureTransform(gcfg.TransformCacheSize, gcfg.TransformMaxSize)
+	// Changelog: 20261225-0923 safe mode is set on the root before mounts are built, so mounts inherit it
+	safeCfg := gcfg.SafeMode
+	if gcfg.NoSafeMode {
+		safeCfg.Enabled = false
+	}
+	ss.Policy = safemode.New(safeCfg)
 
 	if gcfg.PlistProxy != "" {
 		u, err := url.Parse(gcfg.PlistProxy)
