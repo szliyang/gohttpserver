@@ -4,6 +4,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -235,5 +236,55 @@ func TestExpandHome(t *testing.T) {
 		if got := expandHome(in); got != want {
 			t.Errorf("expandHome(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// Changelog: 20261225-1118 regression: name search inside a mount finds files in that directory, excludes sibling directories, and applies the 50 cap after the directory filter
+func TestMountNameSearchUsesMountDirectory(t *testing.T) {
+	files := map[string]string{"learn/lensblock.md": "# lens", "learn/attachbase.md": "x", "other/lens2.md": "y"}
+	for i := 0; i < 60; i++ {
+		files[fmt.Sprintf("a/cap-%02d.txt", i)] = "x" // sorts before b/, so the cap would cut b/ off if it ran first
+	}
+	files["b/cap-target.txt"] = "x"
+	docsDir := makeMountTree(t, files)
+	rootDir := makeMountTree(t, map[string]string{"top.txt": "x"})
+
+	root := NewHTTPStaticServer(rootDir, true)
+	root.Prefix = "/base"
+	routes, err := buildMounts(root, map[string]string{"/gsm": docsDir}, true, func(h http.Handler) http.Handler { return h })
+	if err != nil {
+		t.Fatal(err)
+	}
+	root.virtualDirs["gsm"].makeIndex()
+
+	mainRouter := mux.NewRouter()
+	router := mainRouter.PathPrefix(root.Prefix).Subrouter()
+	registerMountRoutes(router, root.Prefix, routes)
+	router.PathPrefix("/").Handler(root)
+
+	names := func(url string) []string {
+		rec := httptest.NewRecorder()
+		mainRouter.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, url, nil))
+		var body struct {
+			Files []HTTPFileInfo `json:"files"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("%s: bad json %q: %v", url, rec.Body.String(), err)
+		}
+		var out []string
+		for _, f := range body.Files {
+			out = append(out, f.Name)
+		}
+		return out
+	}
+
+	got := names("/base/gsm/learn/?json=true&search=lens")
+	if len(got) != 1 || got[0] != "lensblock.md" {
+		t.Errorf("mount dir name search: got %v, want [lensblock.md]", got)
+	}
+
+	got = names("/base/gsm/b/?json=true&search=cap")
+	if len(got) != 1 || got[0] != "cap-target.txt" {
+		t.Errorf("cap must not drop matches in a later directory: got %v", got)
 	}
 }
