@@ -932,14 +932,21 @@ func (s *HTTPStaticServer) hJSONList(w http.ResponseWriter, r *http.Request) {
 	fileInfoMap := make(map[string]os.FileInfo, 0)
 
 	if search != "" {
-		results := s.findIndex(search)
-		if len(results) > 50 { // max 50
-			results = results[:50]
+		// Changelog: 20261225-1118 name search filters index paths by the real directory relative to Root, since requestPath keeps the mount prefix (mounts found nothing); the 50 cap applies after the directory filter
+		dirPrefix := ""
+		if rel, err := filepath.Rel(s.Root, realPath); err == nil && rel != "." {
+			dirPrefix = filepath.ToSlash(rel) + "/"
 		}
-		for _, item := range results {
-			if filepath.HasPrefix(item.Path, requestPath) {
-				fileInfoMap[item.Path] = item.Info
+		count := 0
+		for _, item := range s.findIndex(search) {
+			if !strings.HasPrefix(item.Path, dirPrefix) {
+				continue
 			}
+			if count == 50 { // max 50
+				break
+			}
+			count++
+			fileInfoMap[filepath.Join(requestPath, strings.TrimPrefix(item.Path, dirPrefix))] = item.Info
 		}
 	} else {
 		infos, err := ioutil.ReadDir(realPath)

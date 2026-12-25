@@ -241,6 +241,8 @@ var vm = new Vue({
     mtimeTypeFromNow: false, // or fromNow
     auth: {},
     search: getQueryString("search"),
+    // Changelog: 20261225-1121 search box text, bound to the input so the x icon shows only when there is text
+    searchInput: getQueryString("search") || '',
     // Changelog: 20261225-1050 content mode comes only from the mode=content button; ?search= alone is a file-name search
     contentMode: currentSearchParams().get('mode') === 'content' && !!currentSearchParams().get('search'),
     contentSearch: emptyContentSearch(),
@@ -376,6 +378,11 @@ var vm = new Vue({
         contentSearchXHR = null;
       }
       window.location.href = window.location.pathname;
+    },
+    // Changelog: 20261225-1121 the search box x icon clears the text and returns to the default file list of the current directory
+    clearSearch: function () {
+      this.searchInput = '';
+      this.exitContentSearch();
     },
     cancelContentSearch: function () {
       if (contentSearchXHR) {

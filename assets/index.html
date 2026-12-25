@@ -69,8 +69,12 @@
           <!-- Changelog: 20261225-1050 two search buttons replace the mode dropdown: the button pressed sets mode (name or content) -->
           <form id="search-form" class="navbar-form navbar-right">
             <div class="input-group">
-              <input type="text" name="search" class="form-control"
-                placeholder="Search" v-bind:value="search" autofocus>
+              <!-- Changelog: 20261225-1121 x icon inside the right edge of the search box clears it and shows the default file list -->
+              <div class="search-field">
+                <input type="text" name="search" class="form-control"
+                  placeholder="Search" v-model="searchInput" autofocus>
+                <button v-if="searchInput" type="button" class="search-clear" title="Clear search" aria-label="Clear search" v-on:click="clearSearch()"><i class="fa fa-times"></i></button>
+              </div>
               <span class="input-group-btn">
                 <button class="btn btn-default" type="submit" name="mode" value="name"><span class="glyphicon glyphicon-search"></span> names</button>
                 <button class="btn btn-default" type="submit" name="mode" value="content"><span class="glyphicon glyphicon-search"></span> contents</button>

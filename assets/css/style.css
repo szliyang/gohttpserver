@@ -155,3 +155,10 @@ th .th-sort:focus {
 
 /* Changelog: 20261218-1100 back-to-files button in the content search status bar */
 .content-back { margin-right: 8px; }
+
+/* Changelog: 20261225-1121 x icon at the right edge of the search box clears it */
+/* Changelog: 20261225-1126 search-field shrinks to the input so the x sits inside the box */
+.search-field { display: table-cell; position: relative; }
+.search-field .form-control { display: block; width: auto; padding-right: 30px; border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.search-clear { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); z-index: 5; background: none; border: 0; padding: 4px 6px; line-height: 1; color: #999; }
+.search-clear:hover, .search-clear:focus { color: #333; outline: none; }
