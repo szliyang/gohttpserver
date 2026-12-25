@@ -185,7 +185,8 @@ func parseFlags() error {
 	gcfg.Theme = "black"
 	gcfg.PlistProxy = defaultPlistProxy
 	gcfg.Auth.OpenID = defaultOpenID
-	gcfg.GoogleTrackerID = "UA-81205425-2"
+	// Changelog: 20261225-1038 Google Analytics is off by default; the old default was the upstream author's tracker ID
+	gcfg.GoogleTrackerID = ""
 	gcfg.Title = "Go HTTP File Server"
 	gcfg.DeepPathMaxDepth = 5
 	gcfg.NoIndex = false
@@ -433,6 +434,13 @@ func main() {
 		w.Header().Set("Content-Length", fmt.Sprintf("%d", len(data)))
 		w.Write(data)
 	})
+	// Changelog: 20261225-1038 without an external login the page still asks /-/user; answer null instead of 404
+	if gcfg.Auth.Type != "openid" && gcfg.Auth.Type != "oauth2-proxy" {
+		router.HandleFunc("/-/user", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte("null"))
+		})
+	}
 	// Changelog: 20261217-1300 register mounts before the root catch-all so they take precedence
 	// Changelog: 20261217-1650 mounts also get their /-/assets/ route via registerMountRoutes
 	registerMountRoutes(router, gcfg.Prefix, mounts)

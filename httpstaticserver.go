@@ -36,7 +36,8 @@ const YAMLCONF = ".ghs.yml"
 // and the whole listing (v-if/v-for and all bindings) stops rendering. The
 // remaining directives still stop uploaded pages from loading remote scripts
 // or framing us, which is what this policy defends against.
-const contentSecurityPolicy = "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; media-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'"
+// Changelog: 20261225-1038 font-src allows data: so the inline octicons font in github-markdown.css loads
+const contentSecurityPolicy = "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; media-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'"
 
 // maxEditableFileSize caps the online editor. The page loads the whole file in
 // a textarea and posts it back, so a bigger file would be slow and likely OOM
