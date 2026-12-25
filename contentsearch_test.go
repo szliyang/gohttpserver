@@ -28,22 +28,6 @@ func TestParseContentQuery(t *testing.T) {
 	}
 }
 
-func TestParseContentTypes(t *testing.T) {
-	exts, anyType, ok := parseContentTypes(nil)
-	if !ok || anyType || !exts["md"] || !exts["ts"] || exts["png"] {
-		t.Errorf("default types = %v any=%v ok=%v", exts, anyType, ok)
-	}
-	if _, anyType, ok := parseContentTypes([]string{"*"}); !ok || !anyType {
-		t.Error("* should select any type")
-	}
-	if _, _, ok := parseContentTypes([]string{"exe"}); ok {
-		t.Error("an unknown type alone should be rejected")
-	}
-	if exts, _, ok := parseContentTypes([]string{"go,py"}); !ok || !exts["go"] || !exts["py"] || len(exts) != 2 {
-		t.Errorf("comma separated types = %v", exts)
-	}
-}
-
 func TestSnippetAroundKeepsUTF8(t *testing.T) {
 	line := strings.Repeat("中文字符", 200) + " needle " + strings.Repeat("文", 300)
 	idx := strings.Index(line, "needle")
@@ -101,6 +85,7 @@ func hitPaths(hits []contentFileHit) string {
 	return strings.Join(names, ",")
 }
 
+// Changelog: 20261225-1050 text is decided by content: no extension list, binary files are skipped
 func TestContentSearchTypesAndTerms(t *testing.T) {
 	dir := makeMountTree(t, map[string]string{
 		"a.txt":         "hello world\nfoo bar",
@@ -112,16 +97,11 @@ func TestContentSearchTypesAndTerms(t *testing.T) {
 	})
 	s := NewHTTPStaticServer(dir, true)
 
-	// Default types: txt/md/... only. c.bin and e.log are not in the list, and .secret is hidden.
+	// Every regular file is judged by content: e.log is text and is searched, c.bin is binary and is skipped,
+	// and .secret is hidden.
 	hits, _ := searchLines(t, s, "/", url.Values{"json": {"true"}, "mode": {"content"}, "search": {"hello"}})
-	if got := hitPaths(hits); got != "a.txt,sub/d.py" {
-		t.Errorf("default types: got %s", got)
-	}
-
-	// "*" checks the header, so e.log is searched; c.bin has a NUL byte and is still skipped.
-	hits, _ = searchLines(t, s, "/", url.Values{"json": {"true"}, "mode": {"content"}, "search": {"hello"}, "ext": {"*"}})
 	if got := hitPaths(hits); got != "a.txt,sub/d.py,sub/e.log" {
-		t.Errorf("any type: got %s", got)
+		t.Errorf("content-detected text: got %s", got)
 	}
 
 	// Space means AND across the file, "-" excludes.
@@ -130,7 +110,7 @@ func TestContentSearchTypesAndTerms(t *testing.T) {
 		t.Errorf("AND: got %s", got)
 	}
 	hits, _ = searchLines(t, s, "/", url.Values{"json": {"true"}, "mode": {"content"}, "search": {"hello -world"}})
-	if got := hitPaths(hits); got != "sub/d.py" {
+	if got := hitPaths(hits); got != "sub/d.py,sub/e.log" {
 		t.Errorf("exclude: got %s", got)
 	}
 
@@ -197,7 +177,6 @@ func TestContentSearchRejectsBadRequests(t *testing.T) {
 	s := NewHTTPStaticServer(dir, true)
 	for _, params := range []url.Values{
 		{"json": {"true"}, "mode": {"content"}, "search": {"  "}},
-		{"json": {"true"}, "mode": {"content"}, "search": {"x"}, "ext": {"exe"}},
 	} {
 		rec := httptest.NewRecorder()
 		s.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/?"+params.Encode(), nil))

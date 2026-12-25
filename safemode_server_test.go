@@ -239,7 +239,7 @@ func TestSafeModeSearchSkipsBlockedAndMasksValues(t *testing.T) {
 
 func TestSafeModeRootWalkSkipsBlockedNames(t *testing.T) {
 	s, root := newSafeModeServer(t, true)
-	w := &contentWalker{ctx: context.Background(), exts: map[string]bool{"key": true, "txt": true, "conf": true}}
+	w := &contentWalker{ctx: context.Background()}
 	w.walk(s, root, "", nil)
 	for _, j := range w.jobs {
 		if filepath.Base(j.real) == "id.key" {

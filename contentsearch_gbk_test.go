@@ -53,7 +53,7 @@ func TestContentSearchGBKAndUTF8(t *testing.T) {
 	}
 
 	// The "*" type checks the header; GBK text has no NUL byte, so it is still searched.
-	hits, _ = searchLines(t, s, "/", url.Values{"json": {"true"}, "mode": {"content"}, "search": {"标题"}, "ext": {"*"}})
+	hits, _ = searchLines(t, s, "/", url.Values{"json": {"true"}, "mode": {"content"}, "search": {"标题"}})
 	if got := hitPaths(hits); got != "gbk.md" {
 		t.Errorf("any type with GBK: got %s", got)
 	}

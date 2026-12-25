@@ -6,7 +6,6 @@ package main
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -27,12 +26,8 @@ import (
 	"golang.org/x/text/transform"
 )
 
-// contentSearchTypes are the extensions selected by default. contentSearchAnyType
-// means every regular file, decided by a header check instead of the extension.
-var contentSearchTypes = []string{"txt", "md", "html", "py", "js", "go", "css", "ts"}
-
+// Changelog: 20261225-1050 content search has no extension list: every regular file is checked by content (safemode.Classify)
 const (
-	contentSearchAnyType       = "*"
 	contentSearchHeaderSize    = 4096
 	contentSearchMaxFileSize   = 2 << 20 // larger files are skipped
 	contentSearchMaxLineSize   = 1 << 20 // a longer line makes the file unreadable for search, so it is skipped
@@ -62,29 +57,6 @@ func parseContentQuery(text string) contentQuery {
 		q.include = append(q.include, term)
 	}
 	return q
-}
-
-// parseContentTypes reads the ext form values. ok is false when values were given but none is valid.
-func parseContentTypes(values []string) (exts map[string]bool, anyType bool, ok bool) {
-	if len(values) == 0 {
-		values = contentSearchTypes
-	}
-	exts = make(map[string]bool)
-	for _, v := range values {
-		for _, part := range strings.Split(v, ",") {
-			part = strings.ToLower(strings.TrimSpace(part))
-			if part == contentSearchAnyType {
-				anyType = true
-				continue
-			}
-			for _, t := range contentSearchTypes {
-				if part == t {
-					exts[t] = true
-				}
-			}
-		}
-	}
-	return exts, anyType, anyType || len(exts) > 0
 }
 
 // contentRoot is one directory to walk. Mounts are walked with their own server
@@ -120,10 +92,9 @@ func (s *HTTPStaticServer) contentRoots(realPath string) (roots []contentRoot, s
 }
 
 type contentJob struct {
-	real  string
-	path  string // shown in results, relative to the current view
-	href  string // URL path of the file
-	sniff bool   // check the header for NUL bytes before reading
+	real string
+	path string // shown in results, relative to the current view
+	href string // URL path of the file
 	// Changelog: 20261225-0923 policy and mask let safe mode check the file and mask config lines before matching
 	policy *safemode.Policy
 	mask   bool // config-like file: each line is masked before matching and in snippets
@@ -132,8 +103,6 @@ type contentJob struct {
 // contentWalker collects candidate files. It only reads directory entries and file info, not contents.
 type contentWalker struct {
 	ctx     context.Context
-	exts    map[string]bool
-	anyType bool
 	entries int
 	jobs    []contentJob
 	limited bool
@@ -176,10 +145,6 @@ func (w *contentWalker) walk(srv *HTTPStaticServer, dir, display string, skip ma
 		if srv.Policy.NameBlocked(name) {
 			continue
 		}
-		ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(name), "."))
-		if !w.anyType && !w.exts[ext] {
-			continue
-		}
 		info, err := e.Info()
 		if err != nil || info.Size() == 0 || info.Size() > contentSearchMaxFileSize {
 			continue
@@ -192,7 +157,6 @@ func (w *contentWalker) walk(srv *HTTPStaticServer, dir, display string, skip ma
 			real:   full,
 			path:   display + name,
 			href:   srv.Prefix + "/" + escapeURLPath(filepath.ToSlash(rel)),
-			sniff:  w.anyType,
 			policy: srv.Policy,
 			mask:   srv.Policy.IsConfigCandidate(name),
 		})
@@ -209,8 +173,9 @@ func escapeURLPath(rel string) string {
 
 // openTextReader returns a reader that yields UTF-8 text for the file. The first bytes decide the
 // encoding: valid UTF-8 is read as-is, GBK is decoded on the fly, and anything else is searched as raw bytes.
-// When sniff is set, a NUL byte in the header rejects the file as binary. The file is rewound first.
-func openTextReader(f *os.File, sniff bool) (io.Reader, bool) {
+// Changelog: 20261225-1050 text is decided by safemode.Classify on the header, the same detection as the file views
+// The file is rewound first.
+func openTextReader(f *os.File) (io.Reader, bool) {
 	buf := make([]byte, contentSearchHeaderSize)
 	n, err := io.ReadFull(f, buf)
 	if err != nil && err != io.ErrUnexpectedEOF && err != io.EOF {
@@ -220,7 +185,7 @@ func openTextReader(f *os.File, sniff bool) (io.Reader, bool) {
 		return nil, false
 	}
 	head := buf[:n]
-	if sniff && bytes.IndexByte(head, 0) >= 0 {
+	if safemode.Classify(head) != safemode.KindText {
 		return nil, false
 	}
 	if looksUTF8(head) {
@@ -322,7 +287,7 @@ func searchContentFile(ctx context.Context, job contentJob, q contentQuery) (con
 		return contentFileHit{}, false
 	}
 
-	r, ok := openTextReader(f, job.sniff)
+	r, ok := openTextReader(f)
 	if !ok {
 		return contentFileHit{}, false
 	}
@@ -392,11 +357,6 @@ func (s *HTTPStaticServer) hContentSearch(w http.ResponseWriter, r *http.Request
 		http.Error(w, "keyword required", http.StatusBadRequest)
 		return
 	}
-	exts, anyType, ok := parseContentTypes(r.Form["ext"])
-	if !ok {
-		http.Error(w, "no file type selected", http.StatusBadRequest)
-		return
-	}
 	realPath := s.getRealPath(r)
 	if !isDir(realPath) {
 		http.Error(w, "not a directory", http.StatusNotFound)
@@ -404,7 +364,7 @@ func (s *HTTPStaticServer) hContentSearch(w http.ResponseWriter, r *http.Request
 	}
 
 	roots, skip := s.contentRoots(realPath)
-	walker := &contentWalker{ctx: r.Context(), exts: exts, anyType: anyType}
+	walker := &contentWalker{ctx: r.Context()}
 	for i, root := range roots {
 		var rootSkip map[string]bool
 		if i == 0 {
